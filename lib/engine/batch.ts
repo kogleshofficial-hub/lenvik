@@ -87,10 +87,11 @@ export function normalizeBatchRecord(record: Record<string, unknown>, index: num
   const taxValue = first("tax", "taxAmount");
   let lineItems = first("lineItems", "items", "lineItemAmounts");
   if (typeof lineItems === "string") {
+    const rawLineItems = lineItems;
     try {
-      lineItems = JSON.parse(lineItems);
+      lineItems = JSON.parse(rawLineItems);
     } catch {
-      lineItems = lineItems.split(/[;|]/).map((value) => number(value.trim())).filter(Number.isFinite);
+      lineItems = rawLineItems.split(/[;|]/).map((value) => number(value.trim())).filter(Number.isFinite);
     }
   }
   if (!Array.isArray(lineItems) && Number.isFinite(number(subtotalValue))) {
