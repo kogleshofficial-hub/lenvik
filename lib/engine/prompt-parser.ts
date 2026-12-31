@@ -30,8 +30,8 @@ function startCase(value: string): string {
 function inferTriggerMode(text: string): PromptTriggerMode {
   const lower = text.toLowerCase();
   if (/\b(poll|polling|every\s+\d+|each\s+\d+|interval|watch continuously|monitor a url|sync every)\b/.test(lower)) return "interval";
-  if (/\b(upload|file|pdf|document|spreadsheet|csv|xlsx|invoice arrives|invoice is received)\b/.test(lower)) return "file";
-  if (/\b(stripe|webhook|shopify|checkout|payment|subscription|order event|github event)\b/.test(lower)) return "webhook";
+  if (/\b(refund request|new lead webhook|webhook|stripe|shopify|checkout|payment|subscription|order event|github event)\b/.test(lower)) return "webhook";
+  if (/\b(upload|file|pdf|document|spreadsheet|csv|xlsx|invoice arrives|invoice is received|bill of lading|packing list|commercial invoice|container number|freight)\b/.test(lower)) return "file";
   return "manual";
 }
 
@@ -67,7 +67,7 @@ export function derivePromptPlan(prompt: string): PromptPlan {
           : "When a test event is submitted in the workspace";
 
   const checkMatch = text.match(/\b(check|verify|validate|ensure|require|block|prevent|reject|flag|classify|score|reconcile|compare|deduplicate|match|filter)\b/i);
-  const actionMatch = text.match(/\b(send|post|notify|alert|forward|create|update|export|write|push)\b/i);
+  const actionMatch = text.match(/\b(send|post|notify|alert|forward|create|update|export|write|push|pause|hold|route|flag|approve|review)\b/i);
   let verification = "";
   if (checkMatch && checkMatch.index !== undefined) {
     const checkEnd = actionMatch && actionMatch.index !== undefined && actionMatch.index > checkMatch.index ? actionMatch.index : text.length;
@@ -82,13 +82,23 @@ export function derivePromptPlan(prompt: string): PromptPlan {
   } else {
     const actionType = inferActionType(text);
     action = actionType === "none"
-      ? "Save a local run receipt. No external destination is connected."
+      ? /\b(refund|approval|approve|flag|pause|hold|review)\b/i.test(lower)
+        ? "Route exceptions to Needs Approval and record the verified outcome locally."
+        : "Save a local run receipt. No external destination is connected."
       : "Send the verified result to " + actionType.charAt(0).toUpperCase() + actionType.slice(1) + ".";
   }
 
   const rules: Rule[] = [];
   const amount = text.match(/(?:over|above|greater than|exceed(?:s|ing)?)\s*\$?([\d,]+(?:\.\d{1,2})?)/i);
-  if (amount) rules.push({ id: "threshold", label: "Review amounts above " + Number(amount[1].replace(/,/g, "")), kind: "threshold", field: "amount", value: Number(amount[1].replace(/,/g, "")) });
+  const upperAmount = text.match(/(?:under|below|less than|up to)\s*\$?([\d,]+(?:\.\d{1,2})?)/i);
+  const thresholdMatch = amount || upperAmount;
+  if (thresholdMatch) rules.push({
+    id: "threshold",
+    label: amount ? "Review amounts above " + Number(thresholdMatch[1].replace(/,/g, "")) : "Approve amounts up to " + Number(thresholdMatch[1].replace(/,/g, "")),
+    kind: "threshold",
+    field: "amount",
+    value: Number(thresholdMatch[1].replace(/,/g, ""))
+  });
   if (/duplicate|already processed|same invoice/i.test(lower)) rules.push({ id: "duplicate", label: "Block duplicate transaction identifiers", kind: "duplicate", field: "id" });
   if (/total|line item|reconcil|math|purchase order/i.test(lower)) rules.push({ id: "math", label: "Reconcile line items against document total", kind: "math" });
   if (/vendor|customer|trust|flagged|risk/i.test(lower)) rules.push({ id: "trust", label: "Check entity trust and risk flags", kind: "trust", field: "entity" });

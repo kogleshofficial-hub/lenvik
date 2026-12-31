@@ -1,6 +1,6 @@
 # Lenvik
 
-Lenvik is a local-first operations workspace built with Next.js, TypeScript, and browser Web APIs. The core worker runtime, IndexedDB persistence, rule verification, schema mapping, snapshots, and audit hashes run on the user's device.
+Lenvik is a browser-first automation and operations verification workspace. Its deterministic checks, document parsing, audit receipts, approval queue, and workspace state run in the user's browser. A small stateless Edge route relays user-configured HTTPS requests to external services.
 
 ## Run locally
 
@@ -11,48 +11,57 @@ npm run dev
 
 Open `/` for the product page and `/app` for the workspace.
 
-## Engines
+## Browser-local engines
 
-- Deterministic intent compiler for a constrained set of supported operational rule patterns.
-- Browser IndexedDB for workers, approvals, entity memory, audit records, and immutable state snapshots.
-- Web Worker chaos runner with 25 hostile payloads, measured pass, block, and crash outcomes, and auto-hardening rules.
-- Confidence-gated schema healer using normalized exact matching, aliases, Levenshtein similarity, runtime type checks, ambiguity approvals, and SHA-256 patch records.
-- Maker and Checker passes with independent line-item arithmetic, entity trust, daily spend, duplicate input hashes, and approval escalation.
-- Atomic snapshot restore across worker rules, company memory, and the audit ledger.
-- TXT, CSV, JSON, EML, and pasted text extraction. Image OCR lazy-loads Tesseract.js from a CDN on image selection only. OCR requires network access and must be reviewed by a person.
-- n8n, Make, and Zapier metadata import and Lenvik blueprint export. Imported executable code is not run. External actions need separately configured connectors.
-- HMAC-SHA256 webhook verification, 300 second timestamp freshness checks, payload validation, nonce checking inside the serving Edge isolate, and signed intake receipts.
-- Browser-direct BYOK adapters for OpenAI, Anthropic, Gemini, Groq, and Ollama. Provider keys stay in browser localStorage and are excluded from workspace exports. Provider CORS policies may prevent direct browser access.
-- Bilateral buyer and supplier reconciliation with bounded negotiation rounds and participant ECDSA signatures.
-- Local industry blueprint catalogue, browser-generated 100-record benchmarks, package integrity verification, install, and export.
+- IndexedDB persists automation definitions, run receipts, approval records, trusted vendors, freight audits, telemetry, and workspace snapshots.
+- PDF.js extracts text from PDFs in the browser. Scanned PDF pages and uploaded images use lazy-loaded Tesseract.js OCR in the browser. OCR output can be inaccurate and must be reviewed.
+- XLSX, XLS, and CSV files are parsed in a Web Worker when the browser supports workers. Freight audits can be exported as a multi-sheet Excel workbook.
+- Workspace JSON export and merge import exclude encrypted model credentials and cryptographic key material.
+- Freight checks include ISO 6346 container check digits, HS code length, Incoterm membership, gross versus net weight, cross-document differences, package and seal matching, invoice totals, and date-based port free-time warnings.
+- The ISO 6346 check digit is computed from the container owner/category letters and six serial digits using powers-of-two weighting modulo 11. HS code checking validates a 6-to-10 digit shape only. It does not query a country tariff database.
+- Incoterm membership recognizes the 11 Incoterms 2020 abbreviations. The application does not determine which Incoterm is contractually correct for a particular shipment.
+- Audit results show the deterministic rule and its outcome. OCR extraction is a suggestion to review, not a guarantee that a document was read correctly.
 
-## Webhook configuration
+## Model providers
 
-Set `LENVIK_WEBHOOK_SECRET` in the Vercel project environment. Use the same value in the caller that signs requests. The signature message is:
+Optional browser-initiated BYOK calls support OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, and a local Ollama endpoint. Remote provider requests use the HTTPS relay. Ollama is called directly from the browser.
 
-```text
-{unix_timestamp}.{nonce}.{worker_id}.{exact_raw_request_body}
-```
+Provider settings are encrypted with AES-GCM before being stored in this browser's IndexedDB. The non-extractable CryptoKey is also stored in that browser profile. This protects against casual inspection of plaintext storage, but does not protect keys from malicious JavaScript or an XSS vulnerability running on the same origin. Use a trusted browser profile and rotate credentials if exposure is suspected. Model providers can charge separately.
 
-Send it in `x-lenvik-signature` as `sha256=<hex>`, with `x-lenvik-timestamp` and `x-lenvik-nonce`. The route rejects timestamps outside a 300 second window. The nonce cache is isolate-local and bounded. It does not provide globally durable replay prevention across multiple Edge isolates or cold starts. That stronger guarantee requires shared durable storage.
+WebGPU status is displayed as a browser capability check. Transformers.js and local model weights are not bundled in this release, so a positive WebGPU result does not mean local language-model inference is ready.
 
-## Security and correctness boundaries
+## Outbound relay and connectors
 
-- Browser IndexedDB is local to a browser profile. It is not shared between team members and is not a durable server database.
-- SHA-256 package hashes verify content integrity, not the identity of the person who published a package.
-- The bilateral ECDSA signatures are created with ephemeral participant keys. Verify identity by comparing public keys against a trusted out-of-band registry.
-- Provider API keys in localStorage are accessible to JavaScript running on the same origin. Use a browser profile you control and do not install untrusted scripts or extensions.
-- The Edge webhook route validates and signs intake receipts. It does not load local IndexedDB workers or execute external business actions.
-- Optional image OCR is client-side and uses a CDN. It is not available offline until the library has been fetched, and OCR output can contain errors.
-- The compiler is deterministic but intentionally constrained. It does not infer arbitrary business policy from natural language.
-- The blueprint benchmark uses synthetic records and is not a prediction of real-world accuracy.
+`POST /api/proxy` is a stateless Next.js Edge route for user-triggered public HTTPS requests. It:
+- accepts GET, POST, PUT, PATCH, and DELETE;
+- accepts HTTPS destinations on the default port only;
+- rejects local names, IP literals, and destinations that resolve to private or reserved address ranges;
+- checks the request origin against the Lenvik production origin and local development origins;
+- applies request, response, and time limits;
+- does not store request bodies, response bodies, headers, or provider credentials;
+- returns upstream HTTP status, response body, and measured latency.
+
+The relay performs a public DNS preflight before fetching a destination. DNS checks and network fetches are separate operations, so this is not equivalent to a network-layer IP pinning guarantee. It is a bounded convenience relay, not a general-purpose security gateway. Keep destination URLs and credentials under your control. Redirects are not followed.
+
+Connector templates are provided for Slack, Discord, Telegram, Microsoft Teams Adaptive Cards, Google Sheets Apps Script, Airtable, Notion, HubSpot, Resend, and custom HTTPS REST endpoints. A test ping sends a real request when the user has entered a destination and replaced placeholders. It may create a record or send a message, depending on the external service.
+
+The browser companion export is a Manifest V3 starter pack. It captures the first HTML table from the active tab after the user clicks the extension action, then copies the extracted rows to the clipboard. Review copied data before importing it.
+
+## Automation and execution boundaries
+
+The text-to-pipeline compiler creates an inspectable three-stage local draft. Four industry examples load sample records for a live test. The deterministic compiler supports a constrained set of business patterns; it does not infer arbitrary policy from plain language.
+
+Failed or uncertain checks are held in the local Needs Approval queue before outbound actions. A reviewer can approve, edit and retry, or reject a run. Schema mapping uses deterministic string similarity and runtime field-type checks. Human approval is required for uncertain matches. Approving a mapping adds the source field name as a saved alias to that pipeline.
+
+Polling runs only while the workspace is open and may be delayed by browser sleep, tab throttling, or network conditions. The signed inbound webhook route validates a request and returns an intake receipt. It does not load browser IndexedDB workflows or execute them in the background.
+
+There is no hosted queue, 24/7 scheduler, shared team workspace, ERP browser integration service, persistent cloud audit retention, or subscription checkout in this release. The Pro and Team pricing amounts on the landing page are labelled as roadmap proposals, not currently purchasable plans.
 
 ## Build and quality checks
 
 ```bash
 npx tsc --noEmit
-npm run lint
 npm run build
 ```
 
-No hosted database, paid model, or OCR server is required for the browser-local core. Vercel hosting, provider API usage, and network access to the OCR CDN remain external services with their own terms and limits.
+The browser-local compute engine does not send PDFs, images, or spreadsheets to a server for parsing. It still requires a browser with sufficient memory and CPU. OCR may download its worker and language data on first use. The Edge relay and Vercel hosting are external infrastructure and have provider limits.

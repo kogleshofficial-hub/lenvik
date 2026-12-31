@@ -1,4 +1,4 @@
-import type { Check, Evaluation, WorkerBlueprint } from './types';
+import type { Check, Evaluation, WorkerBlueprint } from './types';\nimport { iso6346CheckDigit, validateHsCode, validateIncoterm } from './freight-validator';
 export function isPlainRecord(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 export function safeNumber(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value); }
 export function evaluate(blueprint: WorkerBlueprint, payload: Record<string, unknown>, seen: string[] = [], flags: string[] = []): Evaluation {
@@ -16,6 +16,47 @@ export function evaluate(blueprint: WorkerBlueprint, payload: Record<string, unk
     if (typeof value === 'string' && /(<script|javascript:|onerror\s*=|onload\s*=|\b(SELECT|DROP|DELETE|INSERT|UPDATE)\b.{0,80}\b(TABLE|FROM|INTO)\b)/i.test(value)) add(`Unsafe text: ${key}`, false, 'Executable or query-like text is not accepted as an operational value');
   }
   if ('amount' in payload && !safeNumber(payload.amount)) add('Amount type', false, 'Amount must be a finite number');
+  const containers = Array.isArray(payload.containerNumbers)
+    ? payload.containerNumbers
+    : typeof payload.containerNumber === 'string' ? [payload.containerNumber] : [];
+  for (const value of containers) {
+    if (typeof value !== 'string') {
+      add('ISO_6346_check_digit', false, 'Container number must be text.');
+    } else {
+      const result = iso6346CheckDigit(value);
+      add('ISO_6346_check_digit', result.valid, result.detail);
+    }
+  }
+  if (payload.highRisk === true) {
+    add('High-risk claim review', false, 'Payload is flagged high risk and requires a human decision.', 'review');
+  }
+  if (payload.budget !== undefined || payload.companyDomain !== undefined) {
+    const budgetValid = safeNumber(payload.budget) && payload.budget > 0;
+    const domainValid = typeof payload.companyDomain === 'string'
+      && /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(payload.companyDomain);
+    const leadScore = (budgetValid ? 50 : 0) + (domainValid ? 50 : 0);
+    add('Lead completeness score (budget 50, company-domain format 50)', budgetValid && domainValid,
+      'Deterministic completeness score ' + leadScore + '/100. Budget ' + (budgetValid ? 'present and positive' : 'missing or invalid') + '; company domain ' + (domainValid ? 'has valid hostname syntax' : 'missing or invalid') + '. Domain ownership and actual spending authority are not independently verified.',
+      'review');
+  }
+  if (payload.orderAgeDays !== undefined) {
+    add('Order age is a valid non-negative number', safeNumber(payload.orderAgeDays) && payload.orderAgeDays >= 0, 'Order age in days: ' + String(payload.orderAgeDays));
+  }
+  if (payload.priorRefundCount !== undefined) {
+    add('Prior refund count is a non-negative integer', Number.isInteger(payload.priorRefundCount) && Number(payload.priorRefundCount) >= 0, 'Prior refund count: ' + String(payload.priorRefundCount));
+  }
+  if (payload.priorRefundCount !== undefined && Number(payload.priorRefundCount) > 0) {
+    add('Refund history requires human review', false, 'This customer has prior refund activity. The claim is held for a human decision.', 'review');
+  }
+  if (payload.grossWeightKg !== undefined || payload.netWeightKg !== undefined) {
+    const gross = payload.grossWeightKg;
+    const net = payload.netWeightKg;
+    add('gross_weight >= net_weight', safeNumber(gross) && safeNumber(net) && gross >= net, 'Gross weight ' + String(gross) + ' kg; net weight ' + String(net) + ' kg.');
+  }
+  const hsCodes = Array.isArray(payload.hsCodes) ? payload.hsCodes : typeof payload.hsCode === 'string' ? [payload.hsCode] : [];
+  for (const value of hsCodes) add('HS_code_length_6_to_10', typeof value === 'string' && validateHsCode(value), 'HS code ' + String(value) + ' must contain 6 to 10 digits.');
+  const incoterms = Array.isArray(payload.incoterms) ? payload.incoterms : typeof payload.incoterm === 'string' ? [payload.incoterm] : [];
+  for (const term of incoterms) add('ICC_Incoterm_supported', typeof term === 'string' && validateIncoterm(term), 'Incoterm: ' + String(term));
   if (payload.currency !== undefined && (typeof payload.currency !== 'string' || !/^[A-Z]{3}$/.test(payload.currency))) add('Currency format', false, 'Currency must use a three-letter uppercase code');
   if (payload.date !== undefined && (typeof payload.date !== 'string' || Number.isNaN(Date.parse(payload.date)))) add('Date validity', false, 'Date must parse as a valid date string');
   if ('declaredWeightKg' in payload || 'actualWeightKg' in payload) {

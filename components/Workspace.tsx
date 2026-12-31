@@ -5,20 +5,23 @@ import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
   Activity, ArrowRight, Bot, Check, CheckCircle2, ChevronRight, Clock3, Copy, Download,
-  FileSpreadsheet, FileText, GitBranch, Globe2, History, Loader2, LockKeyhole, Pause,
+  FileCheck2, FileSpreadsheet, FileText, GitBranch, Globe2, History, Loader2, LockKeyhole, Pause,
   Play, Plus, RefreshCw, ShieldAlert, ShieldCheck, Upload, Webhook, X
 } from "lucide-react";
 import { compileIntent } from "@/lib/engine/compiler";
 import { evaluate, makeSimulation } from "@/lib/engine/runtime";
 import { extractDocumentText, extractFile } from "@/lib/engine/doc-extractor";
-import { healSchema } from "@/lib/engine/schema-healer";
+import { healSchema, type HealingDecision } from "@/lib/engine/schema-healer";
 import { digest } from "@/lib/engine/ledger";
 import {
   deleteProviderSettings, deterministicOfflineSummary, loadProviderSettings, reasonWithProvider,
   saveProviderSettings, testProvider, type ModelProvider, type ProviderSettings
 } from "@/lib/engine/llm-adapters";
 import type { Evaluation, WorkerBlueprint } from "@/lib/engine/types";
-import { getRecords, putRecord } from "@/lib/storage/db";
+import { getRecords, putRecord, recordWorkspaceTelemetry } from "@/lib/storage/db";
+import { relayRequest } from "@/lib/engine/connectors";
+import FreightVerification from "@/components/FreightVerification";
+import ConnectorHub from "@/components/ConnectorHub";
 import { derivePromptPlan, mergePromptRefinement } from "@/lib/engine/prompt-parser";
 
 type TriggerMode = "manual" | "file" | "interval" | "webhook";
@@ -63,8 +66,9 @@ type ApprovalRecord = {
   runId: string;
   evaluation: Evaluation;
   aiOutput?: string;
+  mappingDecisions?: HealingDecision[];
 };
-type Tab = "build" | "automations" | "approvals" | "runs";
+type Tab = "build" | "automations" | "approvals" | "runs" | "freight" | "connectors";
 type Blueprint = { title: string; intent: string; trigger: TriggerMode; aiTask: AiTask };
 type BuilderDraft = { id: string; prompt: string; createdAt: number };
 type BuilderChatMessage = { id: string; role: "assistant" | "user"; content: string };
@@ -75,7 +79,7 @@ const blueprints: Blueprint[] = [
   { title: "API Data Sync -> Self-Healing Schema Mapper -> Outbound Webhook", intent: "Poll an API, map renamed fields with confidence checks, require a stable ID and entity, validate amounts, and send normalized JSON to an outbound webhook.", trigger: "interval", aiTask: "Summarize" }
 ];
 
-const providers: ModelProvider[] = ["gemini", "groq", "openai", "anthropic", "ollama"];
+const providers: ModelProvider[] = ["gemini", "groq", "openai", "anthropic", "openrouter", "ollama"];
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -288,7 +292,39 @@ export default function Workspace() {
         setAiEnabled(true);
         setRequireApproval(true);
         setSelectedBlueprint(-1);
-        setInputText(defaultInput(sampleIndex));
+        const lowerPrompt = draft.prompt.toLowerCase();
+        if (/bill of lading|packing list|container|freight/.test(lowerPrompt)) {
+          setInputText(JSON.stringify({ id: "BL-2041", entity: "Meridian Freight", amount: 28500, currency: "USD", containerNumber: "MSKU1234565", sealNumber: "SEAL-8821", packageCount: 120, grossWeightKg: 18750, netWeightKg: 17400, hsCode: "847130", incoterm: "FOB", eta: "2027-01-02", portFreeDays: 5 }, null, 2));
+        } else if (/supplier invoice|finance|invoice arrives/.test(lowerPrompt)) {
+          setInputText(JSON.stringify({
+            id: "INV-2091",
+            entity: "Atlas Components",
+            invoiceNumber: "AC-2091",
+            amount: 2875,
+            currency: "USD",
+            lineItems: [
+              { id: "SKU-A", quantity: 10, unitPrice: 125 },
+              { id: "SKU-B", quantity: 5, unitPrice: 325 }
+            ],
+            subtotal: 2875,
+            tax: 0,
+            total: 2875,
+            vendorEmail: "ap@atlascomponents.com"
+          }, null, 2));
+        } else if (/new lead|sales|lead webhook/.test(lowerPrompt)) {
+          setInputText(JSON.stringify({
+            id: "LEAD-662",
+            entity: "Northstar Supply",
+            budget: 75000,
+            currency: "USD",
+            companyDomain: "northstarsupply.com",
+            email: "buyer@northstarsupply.com"
+          }, null, 2));
+        } else if (/refund request|refund/.test(lowerPrompt)) {
+          setInputText(JSON.stringify({ id: "REF-778", amount: 32, currency: "USD", orderAgeDays: 7, priorRefundCount: 0, highRisk: false, customerId: "CUST-288" }, null, 2));
+        } else {
+          setInputText(defaultInput(sampleIndex));
+        }
         draftId.current = "draft-" + newId();
         builderDraftId.current = draft.id;
         setBuilderMessages([
@@ -310,6 +346,18 @@ export default function Workspace() {
     await putRecord("ledger", run);
     setRuns(previous => [run, ...previous.filter(item => item.id !== run.id)].sort((a, b) => b.at - a.at));
     setLastResult(run);
+    try {
+      await recordWorkspaceTelemetry({
+        id: run.id,
+        at: run.at,
+        status: run.status,
+        failedRule: Boolean(run.evaluation?.checks.some(check => !check.passed)),
+        amount: typeof run.payload.amount === "number" ? run.payload.amount : 0,
+        currency: typeof run.payload.currency === "string" ? run.payload.currency : null
+      });
+    } catch {
+      setMessage("Run receipt saved. The local telemetry counter could not be updated.");
+    }
   };
 
   const dispatchAction = async (automation: Automation, payload: Record<string, unknown>, evaluation: Evaluation, aiOutput?: string) => {
@@ -333,17 +381,13 @@ export default function Workspace() {
         emittedAt: new Date().toISOString()
       };
     }
-    const response = await fetch(url.toString(), {
+    const response = await relayRequest({
+      targetUrl: url.toString(),
       method: "POST",
-      mode: "cors",
-      credentials: "omit",
-      redirect: "error",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+      body
     });
-    const responseText = (await response.text()).slice(0, 300);
-    if (!response.ok) throw new Error("Outbound endpoint returned HTTP " + response.status + (responseText ? ": " + responseText : ""));
-    return "HTTP " + response.status + (responseText ? " | " + responseText : "");
+    return "HTTP " + response.status + " in " + response.latencyMs + " ms";
   };
 
   const runAutomation = async (automation: Automation, incoming: Record<string, unknown>, source: string) => {
@@ -363,7 +407,7 @@ export default function Workspace() {
         : evaluation;
       let aiOutput = "";
       if (automation.aiEnabled) {
-        const activeSettings = loadProviderSettings(automation.aiProvider);
+        const activeSettings = await loadProviderSettings(automation.aiProvider);
         const prompt = [
           "Task: " + automation.aiTask,
           "Automation: " + automation.intent,
@@ -394,12 +438,9 @@ export default function Workspace() {
           actionStatus = error instanceof Error ? error.message : String(error);
           summary = "Checks passed, but the outbound action failed: " + actionStatus;
         }
-      } else if (finalEvaluation.status === "review" && automation.requireApproval) {
-        status = "waiting_approval";
-        summary = "Paused for a human decision. No outbound action was sent.";
       } else {
-        status = "blocked";
-        summary = finalEvaluation.reasons.join(" ") || "Verification did not approve this event. No outbound action was sent.";
+        status = "waiting_approval";
+        summary = finalEvaluation.reasons.join(" ") || "Verification did not pass. Quarantined for a human decision. No outbound action was sent.";
       }
       const hash = await digest({ id, automationId: automation.id, at, payload, evaluation: finalEvaluation, inputHash, status });
       const run: RunRecord = {
@@ -411,7 +452,8 @@ export default function Workspace() {
         const approval: ApprovalRecord = {
           id: newId(), at, kind: "Automation review", title: automation.name + " / " + getName(payload),
           status: "review", detail: finalEvaluation.reasons.join(" ") || "Manual confirmation required.",
-          payload, automation, runId: run.id, evaluation: finalEvaluation, aiOutput
+          payload, automation, runId: run.id, evaluation: finalEvaluation, aiOutput,
+          mappingDecisions: decisions.filter(item => item.status !== "auto-patched")
         };
         await putRecord("approvals", approval);
         setApprovals(previous => [approval, ...previous]);
@@ -432,9 +474,9 @@ export default function Workspace() {
       if (!automation.enabled || automation.triggerMode !== "interval" || !automation.pollUrl.trim()) continue;
       const timer = window.setInterval(async () => {
         try {
-          const response = await fetch(automation.pollUrl, { method: "GET", mode: "cors", credentials: "omit", cache: "no-store" });
-          if (!response.ok) throw new Error("Polling endpoint returned HTTP " + response.status);
-          const data = await response.json();
+          const response = await relayRequest({ targetUrl: automation.pollUrl, method: "GET" });
+          const raw = response.body;
+          const data = typeof raw === "string" ? JSON.parse(raw) : raw;
           const entries = Array.isArray(data) ? data.slice(0, 25) : [data];
           for (const entry of entries) {
             await runAutomationRef.current(automation, asRecord(entry), "Active-session poll");
@@ -621,6 +663,70 @@ export default function Workspace() {
     }
   };
 
+  const editApproval = async (approval: ApprovalRecord) => {
+    setBusy(true);
+    try {
+      await putRecord("approvals", { ...approval, status: "rejected" });
+      const storedRuns = await getRecords<RunRecord>("ledger");
+      const run = storedRuns.find(item => item.id === approval.runId);
+      if (run) {
+        const nextRun: RunRecord = {
+          ...run,
+          status: "blocked",
+          summary: "Moved to Edit & Retry. No external action was sent."
+        };
+        nextRun.hash = await digest({ previousHash: run.hash, decision: "edit-and-retry", decidedAt: Date.now(), status: nextRun.status });
+        await saveRun(nextRun);
+      }
+      setApprovals(previous => previous.filter(item => item.id !== approval.id));
+      const automation = approval.automation;
+      setIntent(automation.intent);
+      setTriggerMode(automation.triggerMode);
+      setPollUrl(automation.pollUrl);
+      setIntervalMinutes(automation.intervalMinutes);
+      setActionType(automation.actionType);
+      setActionUrl(automation.actionUrl);
+      setRequireApproval(automation.requireApproval);
+      setAiEnabled(automation.aiEnabled);
+      setAiProvider(automation.aiProvider);
+      setAiTask(automation.aiTask);
+      setInputText(JSON.stringify(approval.payload, null, 2));
+      draftId.current = automation.id;
+      setTab("build");
+      setMessage("The flagged run is closed without an outbound action. Edit the pipeline or payload, then run a new test.");
+    } catch (error) {
+      setMessage("Could not open this run for editing: " + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approveMapping = async (approval: ApprovalRecord, decision: HealingDecision) => {
+    if (!decision.selected || !decision.selected.typeMatch) {
+      setMessage("This candidate has a field-type mismatch. Edit the input or choose a type-compatible mapping.");
+      return;
+    }
+    const currentSchema = approval.automation.schema || [];
+    const targetSpec = currentSchema.find(spec => spec.field === decision.target);
+    if (!targetSpec) {
+      setMessage("This pipeline has no schema definition for " + decision.target + ". Edit the schema before mapping.");
+      return;
+    }
+    const alias = decision.selected.source;
+    const aliases = Array.from(new Set([...(targetSpec.aliases || []), alias]));
+    const updatedAutomation: Automation = {
+      ...approval.automation,
+      schema: currentSchema.map(spec => spec.field === decision.target ? { ...spec, aliases } : spec)
+    };
+    try {
+      await putRecord("workers", updatedAutomation);
+      await editApproval({ ...approval, automation: updatedAutomation });
+      setMessage("Approved " + alias + " -> " + decision.target + ". The alias is saved in this pipeline. Run the test again to verify it.");
+    } catch (error) {
+      setMessage("Mapping could not be saved: " + (error instanceof Error ? error.message : String(error)));
+    }
+  };
+
   const simulate = (automation: Automation) => {
     const rows = makeSimulation(automation);
     const summary = rows.reduce((count, row) => {
@@ -657,10 +763,18 @@ export default function Workspace() {
     }
   };
 
-  const saveProvider = () => {
+  const saveProvider = async () => {
     try {
-      saveProviderSettings({ provider: aiProvider, apiKey: providerKey, model: providerModel, baseUrl: providerBaseUrl.trim() || undefined });
-      setProviderTest("Saved locally in this browser. The key is not sent to Lenvik.");
+      await saveProviderSettings({ provider: aiProvider, apiKey: providerKey, model: providerModel, baseUrl: providerBaseUrl.trim() || undefined });
+      setProviderTest("Saved with AES-GCM encryption in this browser. The key is not sent to Lenvik storage.");
+    } catch (error) { setProviderTest(error instanceof Error ? error.message : String(error)); }
+  };
+
+  const removeProvider = async () => {
+    try {
+      await deleteProviderSettings(aiProvider);
+      setProviderKey("");
+      setProviderTest("Encrypted provider key removed from this browser.");
     } catch (error) { setProviderTest(error instanceof Error ? error.message : String(error)); }
   };
 
@@ -699,14 +813,16 @@ export default function Workspace() {
     } finally { setWebhookTestBusy(false); }
   };
 
-  const openProviderSettings = () => {
-    const saved = loadProviderSettings(aiProvider);
-    setProviderKey(saved.apiKey || "");
-    setProviderModel(saved.model);
-    setProviderBaseUrl(saved.baseUrl || (aiProvider === "ollama" ? "http://localhost:11434" : ""));
-  };
-
-  useEffect(() => { openProviderSettings(); }, [aiProvider]);
+  useEffect(() => {
+    let active = true;
+    void loadProviderSettings(aiProvider).then(saved => {
+      if (!active) return;
+      setProviderKey(saved.apiKey || "");
+      setProviderModel(saved.model);
+      setProviderBaseUrl(saved.baseUrl || (aiProvider === "ollama" ? "http://localhost:11434" : ""));
+    }).catch(error => { if (active) setProviderTest(error instanceof Error ? error.message : String(error)); });
+    return () => { active = false; };
+  }, [aiProvider]);
 
   const counts = useMemo(() => ({
     active: automations.filter(item => item.enabled).length,
@@ -746,6 +862,8 @@ export default function Workspace() {
         <button className={tab === "automations" ? "selected" : ""} onClick={() => setTab("automations")}><GitBranch size={16}/> My Automations <span>{automations.length}</span></button>
         <button className={tab === "approvals" ? "selected" : ""} onClick={() => setTab("approvals")}><ShieldCheck size={16}/> Needs Approval <span className="approval-counter">{approvals.length}</span></button>
         <button className={tab === "runs" ? "selected" : ""} onClick={() => setTab("runs")}><Activity size={16}/> Runs & Connections</button>
+        <button className={tab === "freight" ? "selected" : ""} onClick={() => setTab("freight")}><FileCheck2 size={16}/> Freight Audit</button>
+        <button className={tab === "connectors" ? "selected" : ""} onClick={() => setTab("connectors")}><Webhook size={16}/> Connectors</button>
       </nav>
 
       {message && <div className="workspace-message" role="status"><span>{message}</span><button onClick={() => setMessage("")} aria-label="Dismiss message"><X size={15}/></button></div>}
@@ -803,15 +921,16 @@ export default function Workspace() {
               <div className="check-row"><label><input type="checkbox" checked={aiEnabled} onChange={event => setAiEnabled(event.target.checked)}/> Add an optional AI step</label><span>BYOK</span></div>
               {aiEnabled && <><label className="field-label" htmlFor="ai-task">AI task</label><select id="ai-task" value={aiTask} onChange={event => setAiTask(event.target.value as AiTask)}><option>Summarize</option><option>Classify</option><option>Draft Reply</option><option>Extract Custom JSON</option></select><label className="field-label" htmlFor="ai-provider">Model provider</label><select id="ai-provider" value={aiProvider} onChange={event => setAiProvider(event.target.value as ModelProvider)}>{providers.map(provider => <option key={provider} value={provider}>{provider[0].toUpperCase() + provider.slice(1)}</option>)}</select><p className="field-note">Add a provider key in Runs & Connections. Without a key, the workflow uses a deterministic offline summary. AI output never overrides rules.</p></>}
               <div className="guardrail-list"><span><CheckCircle2 size={14}/> Required fields and type checks</span><span><CheckCircle2 size={14}/> Duplicate identifiers and SHA-256 receipts</span><span><CheckCircle2 size={14}/> Math, thresholds, and confidence-gated field mapping</span></div>
-              <label className="check-row single"><input type="checkbox" checked={requireApproval} onChange={event => setRequireApproval(event.target.checked)}/> Pause flagged runs for human approval</label>
+              <div className="check-row single"><ShieldCheck size={14}/> Failed and uncertain checks are always held for human approval.</div>
             </div>
 
             <div className="workspace-config-card workspace-action-card">
               <div className="config-card-title"><ArrowRight size={17}/><div><strong>3. Real Outbound Action</strong><span>What happens after verification</span></div></div>
               <label className="field-label" htmlFor="action-type">Action type</label>
               <select id="action-type" value={actionType} onChange={event => setActionType(event.target.value as ActionType)}><option value="none">No external action yet</option><option value="slack">Send Slack incoming webhook</option><option value="discord">Send Discord webhook</option><option value="webhook">POST JSON to custom HTTPS endpoint / Sheets Apps Script</option></select>
-              {actionType !== "none" && <><label className="field-label" htmlFor="action-url">Destination webhook URL</label><input id="action-url" type="url" value={actionUrl} onChange={event => setActionUrl(event.target.value)} placeholder="https://..." /><p className="field-note">Sent directly from your browser. The destination must allow your site's CORS origin. No action is sent for blocked or pending runs.</p></>}
+              {actionType !== "none" && <><label className="field-label" htmlFor="action-url">Destination webhook URL</label><input id="action-url" type="url" value={actionUrl} onChange={event => setActionUrl(event.target.value)} placeholder="https://..." /><p className="field-note">Requests use the Lenvik HTTPS relay. It blocks private-network and local destinations. No action is sent for blocked or pending runs.</p></>}
               {actionType === "none" && <p className="field-note">The workflow still performs live local verification and saves a receipt. Connect an action to send a notification or data payload.</p>}
+              <button type="button" className="text-button" onClick={() => setTab("connectors")}>Open connector templates <ArrowRight size={13}/></button>
             </div>
           </div>
 
@@ -859,7 +978,18 @@ export default function Workspace() {
       {tab === "approvals" && (
         <section className="workspace-content">
           <div className="workspace-section-heading"><div><span>03 / HUMAN CONTROL</span><h2>Needs Approval <span className="heading-count">{approvals.length}</span></h2><p>Flagged runs stay paused here. An outbound action is attempted only after you approve.</p></div></div>
-          {approvals.length === 0 ? <div className="empty-state"><ShieldCheck size={28}/><strong>Nothing is waiting for approval.</strong><p>Flagged or uncertain runs will appear here when approval is enabled.</p></div> : <div className="approval-list">{approvals.map(approval => <article className="approval-item" key={approval.id}><div className="approval-top"><div><span>{approval.kind}</span><h3>{approval.title}</h3><p>{approval.detail}</p></div><span className="run-status waiting_approval">paused</span></div><pre>{readable(approval.payload)}</pre><div className="approval-buttons"><button onClick={() => void decideApproval(approval, "rejected")} disabled={busy} className="reject-button"><X size={15}/> Reject</button><button onClick={() => void decideApproval(approval, "approved")} disabled={busy} className="automation-primary compact"><Check size={15}/> Approve and send action</button></div></article>)}</div>}
+          {approvals.length === 0 ? <div className="empty-state"><ShieldCheck size={28}/><strong>Nothing is waiting for approval.</strong><p>Flagged or uncertain runs will appear here when approval is enabled.</p></div> : <div className="approval-list">{approvals.map(approval => <article className="approval-item" key={approval.id}><div className="approval-top"><div><span>{approval.kind}</span><h3>{approval.title}</h3><p>{approval.detail}</p></div><span className="run-status waiting_approval">paused</span></div><pre>{readable(approval.payload)}</pre>
+            {approval.mappingDecisions?.map((decision, index) => (
+              <div className="mapping-card" key={decision.target + index}>
+                <div className="mapping-head">
+                  <strong>{decision.selected ? Math.round(decision.selected.score * 100) + "% field match detected" : "No safe field match detected"}</strong>
+                  <span>{decision.selected?.typeMatch ? "Type compatible" : "Type mismatch"}</span>
+                </div>
+                <p>{decision.selected ? "Incoming field " + decision.selected.source + " maps to " + decision.target + " using " + decision.selected.method + "." : decision.diagnostic}</p>
+                {decision.selected && <button type="button" className="automation-secondary" disabled={!decision.selected.typeMatch || busy} onClick={() => void approveMapping(approval, decision)}>Approve Mapping Once</button>}
+              </div>
+            ))}
+            <div className="approval-buttons"><button onClick={() => void decideApproval(approval, "rejected")} disabled={busy} className="reject-button"><X size={15}/> Reject</button><button onClick={() => void editApproval(approval)} disabled={busy} className="automation-secondary"><FileText size={15}/> Edit &amp; Retry</button><button onClick={() => void decideApproval(approval, "approved")} disabled={busy} className="automation-primary compact"><Check size={15}/> Approve and send action</button></div></article>)}</div>}
         </section>
       )}
 
@@ -873,10 +1003,10 @@ export default function Workspace() {
               <label className="field-label" htmlFor="provider-select">Provider</label><select id="provider-select" value={aiProvider} onChange={event => setAiProvider(event.target.value as ModelProvider)}>{providers.map(provider => <option key={provider} value={provider}>{provider[0].toUpperCase() + provider.slice(1)}</option>)}</select>
               <label className="field-label" htmlFor="provider-model">Model name</label><input id="provider-model" value={providerModel} onChange={event => setProviderModel(event.target.value)} placeholder="Provider model identifier"/>
               {aiProvider === "ollama" && <><label className="field-label" htmlFor="provider-base-url">Ollama server URL</label><input id="provider-base-url" type="url" value={providerBaseUrl} onChange={event => setProviderBaseUrl(event.target.value)} placeholder="http://localhost:11434"/><p className="field-note">Use the address of your Ollama server. The server must allow requests from this site. Browser security and local network settings may block remote connections.</p></>}
-              <label className="field-label" htmlFor="provider-key">API key {aiProvider === "ollama" ? "(not required)" : ""}</label><input id="provider-key" type="password" autoComplete="off" value={providerKey} onChange={event => setProviderKey(event.target.value)} placeholder={aiProvider === "ollama" ? "Local Ollama base URL can be configured in code" : "Paste provider key into this browser only"}/>
-              <div className="connection-actions"><button className="automation-secondary" onClick={saveProvider}><LockKeyhole size={14}/> Save locally</button><button className="automation-secondary" onClick={checkProvider}><Activity size={14}/> Test connection</button><button className="text-button" onClick={() => { deleteProviderSettings(aiProvider); setProviderKey(""); setProviderTest("Saved key removed from this browser."); }}>Remove key</button></div>
+              <label className="field-label" htmlFor="provider-key">API key {aiProvider === "ollama" ? "(not required)" : ""}</label><input id="provider-key" type="password" autoComplete="off" value={providerKey} onChange={event => setProviderKey(event.target.value)} placeholder={aiProvider === "ollama" ? "http://localhost:11434" : "Paste provider key into this browser only"}/>
+              <div className="connection-actions"><button className="automation-secondary" onClick={saveProvider}><LockKeyhole size={14}/> Save locally</button><button className="automation-secondary" onClick={checkProvider}><Activity size={14}/> Test connection</button><button className="text-button" onClick={() => void removeProvider()}>Remove key</button></div>
               {providerTest && <p className="connection-result">{providerTest}</p>}
-              <p className="field-note">Keys remain in browser localStorage. Browser CORS rules may prevent direct model calls. Provider usage can incur charges. Never paste a key into a shared or public browser.</p>
+              <p className="field-note">Keys are encrypted with AES-GCM in this browser profile. Provider requests use the HTTPS relay, except local Ollama. Provider usage can incur charges.</p>
             </div>
 
             <div className="workspace-config-card">
@@ -900,6 +1030,9 @@ export default function Workspace() {
           {runs.length === 0 ? <div className="empty-state compact-empty"><History size={24}/><strong>No runs recorded yet.</strong><p>Run a test to create the first local execution receipt.</p></div> : <div className="run-history-list">{runs.slice(0, 100).map(run => <article className="run-history-item" key={run.id}><div><span className="run-date">{new Date(run.at).toLocaleString()}</span><h4>{run.worker}</h4><p>{run.summary}</p><small>Source: {run.source} | Input SHA-256: {run.inputHash}</small><small>Receipt SHA-256: {run.hash}</small></div><span className={"run-status " + run.status}>{run.status.replace("_", " ")}</span></article>)}</div>}
         </section>
       )}
+
+      {tab === "freight" && <FreightVerification/>}
+      {tab === "connectors" && <ConnectorHub/>}
 
       <footer className="workspace-footer"><span>Runs are local to this browser profile.</span><Link href="/documents">Open the separate document audit workspace <ArrowRight size={14}/></Link></footer>
     </main>

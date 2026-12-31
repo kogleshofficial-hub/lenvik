@@ -1,7 +1,7 @@
 import { digest } from '@/lib/engine/ledger';
 const DATABASE = 'lenvik';
-const VERSION = 6;
-const STORES = ['workers', 'ledger', 'approvals', 'memory', 'snapshots', 'operatorMetrics', 'auditRecords', 'auditBatches', 'auditExports', 'auditSources', 'builderDrafts'];
+const VERSION = 7;
+const STORES = ['workers', 'ledger', 'approvals', 'memory', 'snapshots', 'operatorMetrics', 'auditRecords', 'auditBatches', 'auditExports', 'auditSources', 'builderDrafts', 'trustedVendors', 'freightReceipts', 'workspaceTelemetry', 'providerKeys', 'providerKeyMaterial'];
 export function openDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('IndexedDB is unavailable in this environment'));
   return new Promise((resolve, reject) => {
@@ -45,3 +45,72 @@ export async function restoreSnapshot(snapshotId: string) {
 }
 export function getRecords<T>(store: string): Promise<T[]> { return getAll<T>(store); }
 export function putRecord(store: string, value: { id: string }): Promise<void> { return put(store, value); }
+
+export async function deleteRecord(store: string, id: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readwrite");
+    tx.objectStore(store).delete(id);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { const error = tx.error; db.close(); reject(error); };
+    tx.onabort = () => { const error = tx.error; db.close(); reject(error); };
+  });
+}
+export type WorkspaceTelemetryEvent = {
+  id: string;
+  at: number;
+  status: "success" | "waiting_approval" | "blocked" | "error";
+  failedRule: boolean;
+  amount: number;
+  currency: string | null;
+};
+export async function recordWorkspaceTelemetry(event: WorkspaceTelemetryEvent): Promise<void> {
+  const prevented = event.status === "blocked" && event.failedRule;
+  await put("workspaceTelemetry", {
+    id: event.id,
+    at: event.at,
+    preventedBadRecord: prevented,
+    potentialErrorValue: prevented && Number.isFinite(event.amount) ? Math.max(0, event.amount) : 0,
+    currency: event.currency || "Unspecified",
+    status: event.status
+  });
+}
+export async function getTelemetrySummary(): Promise<{ runs: number; preventedBadRecords: number; valuesByCurrency: Record<string, number> }> {
+  const rows = await getAll<{ preventedBadRecord?: boolean; potentialErrorValue?: number; currency?: string }>("workspaceTelemetry");
+  const valuesByCurrency: Record<string, number> = {};
+  for (const row of rows) {
+    if (!row.preventedBadRecord) continue;
+    const currency = row.currency || "Unspecified";
+    valuesByCurrency[currency] = (valuesByCurrency[currency] || 0) + (Number.isFinite(row.potentialErrorValue) ? Number(row.potentialErrorValue) : 0);
+  }
+  return { runs: rows.length, preventedBadRecords: rows.filter(row => row.preventedBadRecord).length, valuesByCurrency };
+}
+const EXPORTABLE_STORES = STORES.filter(store => store !== "providerKeys" && store !== "providerKeyMaterial");
+export async function exportWorkspaceData(): Promise<{ format: string; version: number; exportedAt: string; stores: Record<string, unknown[]> }> {
+  const entries = await Promise.all(EXPORTABLE_STORES.map(async store => [store, await getAll(store)] as const));
+  return { format: "lenvik.workspace", version: 1, exportedAt: new Date().toISOString(), stores: Object.fromEntries(entries) };
+}
+export async function importWorkspaceData(input: unknown): Promise<number> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Workspace export must be a JSON object.");
+  const payload = input as { format?: unknown; version?: unknown; stores?: unknown };
+  if (payload.format !== "lenvik.workspace" || payload.version !== 1 || !payload.stores || typeof payload.stores !== "object" || Array.isArray(payload.stores)) {
+    throw new Error("Unsupported workspace export format or version.");
+  }
+  const stores = payload.stores as Record<string, unknown>;
+  let imported = 0;
+  for (const store of EXPORTABLE_STORES) {
+    const values = stores[store];
+    if (values === undefined) continue;
+    if (!Array.isArray(values)) throw new Error("Invalid records in store: " + store);
+    const currentIds = new Set((await getAll<{ id: string }>(store)).map(item => item.id));
+    for (const value of values) {
+      if (!value || typeof value !== "object" || Array.isArray(value) || typeof (value as { id?: unknown }).id !== "string") continue;
+      const record = value as { id: string };
+      if (currentIds.has(record.id)) continue;
+      await put(store, record);
+      currentIds.add(record.id);
+      imported += 1;
+    }
+  }
+  return imported;
+}

@@ -40,9 +40,10 @@ const blueprints = [
 ];
 
 const suggestions = [
-  "When a Stripe payment over $500 arrives, check the customer email and post an alert to my Discord channel.",
-  "When an invoice arrives, block duplicate invoice IDs and pause mismatched totals for approval.",
-  "When a support ticket is marked urgent, check its customer and send a notification to Slack."
+  "When a Bill of Lading, Commercial Invoice, and Packing List arrive, verify ISO container numbers, gross/net weights, and alert Slack if mismatched",
+  "When a supplier invoice arrives, verify line-item math, block duplicate invoice numbers, and pause anything over $2,500 for approval",
+  "When a new lead webhook arrives, score budget and company domain, and send a formatted alert to Discord",
+  "When a refund request arrives, check order age and customer history, auto-approve under $50, and flag high-risk claims"
 ];
 
 const comparison = [
@@ -92,6 +93,7 @@ export default function Landing() {
         <Link href="/" className="automation-brand">lenvik<span>.</span></Link>
         <nav aria-label="Main navigation">
           <a href="#how">How it works</a>
+          <a href="#pricing">Pricing</a>
           <a href="#compare">Compare</a>
           <Link href="/documents">Document audit</Link>
         </nav>
@@ -109,7 +111,7 @@ export default function Landing() {
               value={prompt}
               onChange={event => setPrompt(event.target.value)}
               rows={2}
-              placeholder="Example: When a Stripe payment over $500 arrives, check customer email, and post an alert to my Discord channel..."
+              placeholder="Describe what you want to automate. Lenvik builds the three stages and tests them live."
             />
             <button type="submit">Build Pipeline <ArrowRight size={17}/></button>
           </form>
@@ -117,7 +119,7 @@ export default function Landing() {
           <div className="prompt-suggestion-chips">
             {suggestions.map((suggestion, index) => (
               <button key={suggestion} type="button" onClick={() => { setPrompt(suggestion); setPromptError(""); }}>
-                <span>0{index + 1}</span>{index === 0 ? "Payment alert" : index === 1 ? "Invoice checks" : "Urgent support"}
+                <span>0{index + 1}</span>{["Freight & Trade", "Finance & AP", "Sales & Leads", "E-Commerce & Support"][index]}
               </button>
             ))}
           </div>
@@ -134,7 +136,7 @@ export default function Landing() {
                 <article><span>03 / OUTBOUND ACTION</span><strong>{builtPlan.action}</strong></article>
               </div>
               <button className="hero-generated-cta" type="button" onClick={openWorkspace} disabled={openingWorkspace}>
-                {openingWorkspace ? "Saving your automation..." : "Open & Run This Automation in Workspace"} <ArrowRight size={16}/>
+                {openingWorkspace ? "Saving your automation..." : "Open & Run in Workspace"} <ArrowRight size={16}/>
               </button>
               <p className="hero-generated-note">Your exact instruction will open in the workspace, ready to test. External actions stay off until you connect and run them.</p>
             </section>
@@ -197,6 +199,52 @@ export default function Landing() {
         <div><span className="principle-icon"><GitBranch size={19}/></span><strong>No node spiderwebs</strong><p>Start with a plain-English instruction and edit the three stages directly.</p></div>
         <div><span className="principle-icon"><ShieldCheck size={19}/></span><strong>Checks before effects</strong><p>Validate data, detect duplicates, and hold exceptions before external actions fire.</p></div>
         <div><span className="principle-icon"><Clock3 size={19}/></span><strong>Useful on a free stack</strong><p>Run local workflows and active-session polling without a paid model account.</p></div>
+      </section>
+
+      <section className="automation-pricing" id="pricing">
+        <div className="automation-section-head">
+          <div className="automation-eyebrow">TRANSPARENT PRODUCT ROADMAP</div>
+          <h2>Start local. Pay only when hosted operations exist.</h2>
+          <p>The browser-local product is available now. Hosted and team plans below are roadmap proposals, not purchasable subscriptions.</p>
+        </div>
+        <div className="pricing-grid">
+          <article className="pricing-card pricing-current">
+            <span className="pricing-status">AVAILABLE NOW</span>
+            <h3>Local Core</h3>
+            <div className="pricing-amount">$0 <small>Forever</small></div>
+            <p>Run operational checks in your browser without a Lenvik usage bill.</p>
+            <ul>
+              <li>Browser-based workflow runs, limited by your device</li>
+              <li>PDF text extraction, image OCR, Excel and CSV processing</li>
+              <li>Bring your own model key, encrypted in browser storage</li>
+              <li>Local audit receipts, approval queue, and workspace backup</li>
+              <li>Signed webhook intake receipts. Not a background workflow runner</li>
+            </ul>
+          </article>
+          <article className="pricing-card">
+            <span className="pricing-status roadmap">COMING SOON / WAITLIST</span>
+            <h3>Pro Cloud Relay</h3>
+            <div className="pricing-amount">$9 <small>/ month, proposed</small></div>
+            <p>For workflows that need a hosted queue beyond an open browser session.</p>
+            <ul>
+              <li>Persistent cloud relay queue</li>
+              <li>Expanded outbound connector allowance</li>
+              <li>Extended audit retention</li>
+            </ul>
+          </article>
+          <article className="pricing-card">
+            <span className="pricing-status roadmap">ROADMAP</span>
+            <h3>Team &amp; Enterprise</h3>
+            <div className="pricing-amount">$29 to $299+ <small>/ month, proposed</small></div>
+            <p>Shared operational controls for teams and larger deployments.</p>
+            <ul>
+              <li>Shared approval queues</li>
+              <li>Background schedulers and ERP sync</li>
+              <li>Role-based access control and service-level options</li>
+            </ul>
+          </article>
+        </div>
+        <p className="pricing-footnote">Roadmap prices are indicative only. No subscription checkout, persistent hosted queue, background scheduler, or team workspace is being sold in this release.</p>
       </section>
 
       <section className="automation-compare-section" id="compare">
