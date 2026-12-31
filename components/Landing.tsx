@@ -7,7 +7,7 @@ import { ArrowRight, Bot, CheckCircle2, Clock3, FileCheck2, GitBranch, Globe2, S
 const blueprints = [
   {
     title: "Lead Webhook -> AI Qualifier -> Discord/Slack Alert",
-    trigger: "New lead arrives at a signed intake endpoint",
+    trigger: "Submit a lead payload while the workspace is active",
     brain: "Normalize company, score fit, and check required fields",
     action: "Send a qualified lead alert to Slack or Discord",
     note: "A browser workflow runs when the workspace is open. The public intake endpoint currently validates and receipts events only."
@@ -61,7 +61,7 @@ export default function Landing() {
       <section className="automation-hero">
         <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION WITHOUT THE NODE SPAGHETTI</div>
         <h1>Describe the automation. <em>Lenvik builds, verifies, and runs it.</em></h1>
-        <p className="automation-lead">Replace brittle n8n and Zapier flowcharts with self-healing AI automations. Connect live webhooks, let AI process incoming data, and trigger real Slack, Discord, email, and API actions automatically.</p>
+        <p className="automation-lead">Replace node-heavy setup with local-first automations. Describe what should happen, process files or browser-fed events with optional AI, verify each run with deterministic rules, and send real Slack, Discord, or custom HTTPS actions when approved.</p>
         <div className="automation-hero-actions">
           <Link href="/app" className="automation-primary">Build an Automation (Free) <ArrowRight size={17}/></Link>
           <a href="#builder" className="automation-secondary">Explore a live blueprint <GitBranch size={16}/></a>
@@ -94,7 +94,7 @@ export default function Landing() {
             <div className="pipeline-stage">
               <div className="pipeline-number">01</div>
               <div className="pipeline-icon"><Webhook size={20}/></div>
-              <div><small>LIVE TRIGGER</small><strong>{blueprint.trigger}</strong><p>Webhook intake, active-session scheduler, or file and text input.</p></div>
+              <div><small>LIVE TRIGGER</small><strong>{blueprint.trigger}</strong><p>Active-session payload, scheduler, file/text input; public webhook intake receipts events only.</p></div>
             </div>
             <div className="pipeline-connector"><i/></div>
             <div className="pipeline-stage">
