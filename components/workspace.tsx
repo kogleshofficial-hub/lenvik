@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Activity, ArrowDownToLine, Boxes, Check, Database, Download, FileText, GitBranch, History, KeyRound, LayoutDashboard, LockKeyhole, Play, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Upload, Workflow, Zap } from 'lucide-react';
+import { Activity, ArrowDownToLine, Boxes, Check, Copy, Database, Download, FileText, GitBranch, History, KeyRound, LayoutDashboard, LockKeyhole, Play, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Upload, Workflow, X, Zap } from 'lucide-react';
 import { compileIntent, templates } from '@/lib/engine/compiler';
 import { evaluate } from '@/lib/engine/runtime';
 import { digest } from '@/lib/engine/ledger';
@@ -100,6 +100,11 @@ export default function Workspace() {
   const [entityName, setEntityName] = useState('Northstar Supply');
   const [trustScore, setTrustScore] = useState(45);
   const [riskLimit, setRiskLimit] = useState(10000);
+  const [quickStartLoaded, setQuickStartLoaded] = useState(false);
+  const [quickStartHidden, setQuickStartHidden] = useState(false);
+  const [quickSteps, setQuickSteps] = useState<[boolean, boolean, boolean]>([false, false, false]);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState('');
 
   const pendingCount = approvals.filter(item => item.status === 'review').length;
   const loadData = async () => {
@@ -124,6 +129,80 @@ export default function Workspace() {
       loadData().catch(error => setMessage(`Local storage initialization failed: ${formatError(error)}`));
     }
   }, []);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('lenvik:quick-start:v1');
+      if (raw) {
+        const saved = JSON.parse(raw) as { hidden?: boolean; completed?: unknown };
+        const completed: [boolean, boolean, boolean] = Array.isArray(saved.completed)
+          ? [Boolean(saved.completed[0]), Boolean(saved.completed[1]), Boolean(saved.completed[2])]
+          : [false, false, false];
+        setQuickStartHidden(Boolean(saved.hidden));
+        setQuickSteps(completed);
+      }
+    } catch {
+      // The guide remains available when browser storage is unavailable.
+    }
+    setQuickStartLoaded(true);
+  }, []);
+  useEffect(() => {
+    setWebhookUrl(`${window.location.origin}/api/ingest/${encodeURIComponent(worker.id)}`);
+  }, [worker.id]);
+  const saveGuideVisibility = (hidden: boolean) => {
+    setQuickStartHidden(hidden);
+    try {
+      window.localStorage.setItem('lenvik:quick-start:v1', JSON.stringify({ hidden, completed: quickSteps }));
+    } catch {
+      // The guide remains usable when browser storage is unavailable.
+    }
+  };
+  const markGuideStep = (step: 0 | 1 | 2) => {
+    const next: [boolean, boolean, boolean] = [quickSteps[0], quickSteps[1], quickSteps[2]];
+    if (next[step]) return;
+    next[step] = true;
+    setQuickSteps(next);
+    try {
+      window.localStorage.setItem('lenvik:quick-start:v1', JSON.stringify({ hidden: quickStartHidden, completed: next }));
+    } catch {
+      // The guide remains usable when browser storage is unavailable.
+    }
+    if (next.every(Boolean)) setMessage('Setup complete. Lenvik is ready for your daily checks.');
+  };
+  const openBatchIntake = () => {
+    setPrimaryGroup('run');
+    setTab('workers');
+    setConnectOpen(false);
+    window.setTimeout(() => document.getElementById('morning-batch-drop')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  };
+  const openDocumentExtractor = () => {
+    setPrimaryGroup('run');
+    setTab('documents');
+    setConnectOpen(false);
+    window.setTimeout(() => document.getElementById('document-extractor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  };
+  const openApprovalQueue = () => {
+    setPrimaryGroup('approval');
+    setTab('approvals');
+    setConnectOpen(false);
+    window.setTimeout(() => document.getElementById('needs-approval-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  };
+  const openModelConnections = () => {
+    setLabOpen(true);
+    setTab('models');
+    setConnectOpen(false);
+  };
+  const copyWebhookUrl = async () => {
+    if (!webhookUrl) {
+      setMessage('Your worker URL is still being prepared. Open How to Connect again in a moment.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setMessage('Worker webhook URL copied. Configure the required HMAC headers before sending live requests.');
+    } catch {
+      setMessage('Clipboard access is unavailable. Select and copy the webhook URL shown in How to Connect.');
+    }
+  };
   const flagged = useMemo(() => memory.filter(item => item.flagged).map(item => item.entity), [memory]);
   const cardPayload = useMemo<Record<string, unknown>>(() => { try { const value = JSON.parse(payloadText) as unknown; return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { return {}; } }, [payloadText]);
   const rank = operatorRank(metrics.recordsProcessed);
@@ -211,6 +290,24 @@ export default function Workspace() {
       return null;
     }
   };
+  const runQuickStartSample = async () => {
+    const sampleWorker = compileIntent('When an invoice arrives, reconcile line items against subtotal and tax, block duplicate invoice IDs, check vendor trust, and require essential invoice details.');
+    const sample = samplePayloadForIntent(sampleWorker.intent, 'bad');
+    sample.id = 'INV-START-' + Date.now();
+    sample.invoiceId = sample.id;
+    setWorker(sampleWorker);
+    setBuilt(true);
+    setPayloadText(JSON.stringify(sample, null, 2));
+    setPrimaryGroup('create');
+    setTab('studio');
+    const result = await runWorker(sample, [], true, sampleWorker);
+    if (result) {
+      setMessage(result.status === 'review'
+        ? 'Sample check complete. Lenvik paused the invoice because its math does not match.'
+        : 'Sample check complete. Review the result on the document card.');
+      markGuideStep(0);
+    }
+  };
   const runBatchRecords = async (records: Record<string, unknown>[], batchWorker: WorkerBlueprint = worker) => {
     if (!records.length) { setMessage('No usable records were found in that file or paste.'); return; }
     setLoading(true);
@@ -236,6 +333,7 @@ export default function Workspace() {
         currencyText(saved, 'USD') + ' protected in this sample run).';
       setBatchSummary(summary);
       setMessage(summary);
+      if (outcomes.length > 0) markGuideStep(1);
     } catch (error) {
       setMessage('Batch processing stopped: ' + formatError(error));
     } finally {
@@ -348,6 +446,7 @@ export default function Workspace() {
     setLedger(old => [receipt, ...old]);
     await saveSnapshot(`Approval ${status}: ${item.title}`, `Entity trust and spend state updated after human decision: ${status}`);
     setMessage(`Decision recorded: ${status}. Company Memory, audit ledger, and snapshot updated.`);
+    markGuideStep(2);
   };
   const restore = async (id: string) => { try { await restoreSnapshot(id); await loadData(); setMessage('Snapshot restored atomically. The rollback is recorded in the audit ledger.'); } catch (error) { setMessage(`Rollback refused: ${formatError(error)}`); } };
   const exportWorkspace = () => { const blob = new Blob([JSON.stringify({ format: 'lenvik-workspace.v1', exportedAt: new Date().toISOString(), workers, ledger, approvals, memory, snapshots }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'lenvik-workspace.json'; a.click(); URL.revokeObjectURL(url); };
@@ -383,7 +482,7 @@ export default function Workspace() {
   };
 
   return <div className="app-shell">
-    <header className="topbar"><Link className="brand" href="/">lenvik<span>.</span></Link><div className="topbar-right"><span className="live-dot">LOCAL ENGINE</span><button className="btn" onClick={exportWorkspace}><Download size={14}/> Export workspace</button></div></header>
+    <header className="topbar"><Link className="brand" href="/">lenvik<span>.</span></Link><div className="topbar-right"><span className="live-dot">LOCAL ENGINE</span><button className="btn" onClick={() => setConnectOpen(true)}>How to Connect</button><button className="btn" onClick={() => saveGuideVisibility(!quickStartHidden)}>{quickStartHidden ? "Reopen Guide" : "Hide Guide"}</button><button className="btn" onClick={exportWorkspace}><Download size={14}/> Export workspace</button></div></header>
     <div className="layout"><aside className="sidebar">
   <div className="side-label">WORKSPACE</div>
   {primaryNavigation.map(([id, label, Icon, group]) => <button key={id} className={primaryGroup === group ? 'nav-item active' : 'nav-item'} onClick={() => { setPrimaryGroup(group); setTab(id); }}><Icon size={16}/><span>{label}</span>{group === 'approval' && pendingCount > 0 && <i className="pending-badge">{pendingCount}</i>}</button>)}
@@ -392,7 +491,18 @@ export default function Workspace() {
   </div>
   <div className="side-foot"><span>Browser-local execution</span><b>Infrastructure $0.00</b></div>
 </aside>
-      <main className="content"><section className="operator-ribbon" aria-label="Operator progress">
+      <main className="content">{quickStartLoaded && !quickStartHidden && <section className="quick-start-card" aria-label="Quick Start Guide">
+        <div className="quick-start-heading">
+          <div><div className="eyebrow">FIRST-TIME SETUP</div><h2>Quick Start Guide (3 Steps)</h2><p>Start with a sample, check your own data, then review one decision.</p></div>
+          <div className="quick-start-count"><strong>{quickSteps.filter(Boolean).length}/3</strong><span>Complete</span></div>
+        </div>
+        <div className="quick-start-progress" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={3} aria-valuenow={quickSteps.filter(Boolean).length}><span style={{ width: `${quickSteps.filter(Boolean).length / 3 * 100}%` }} /></div>
+        <div className="quick-start-grid">
+          <div className={quickSteps[0] ? 'quick-start-step is-complete' : 'quick-start-step'}><div className="quick-start-number">{quickSteps[0] ? <Check size={16}/> : '1'}</div><div className="quick-start-copy"><small>STEP 1</small><strong>Test a Sample Check</strong><p>Run a sample invoice and see the result on the document card.</p><button className="btn primary" onClick={() => void runQuickStartSample()}>Try Invoice Check</button></div></div>
+          <div className={quickSteps[1] ? 'quick-start-step is-complete' : 'quick-start-step'}><div className="quick-start-number">{quickSteps[1] ? <Check size={16}/> : '2'}</div><div className="quick-start-copy"><small>STEP 2</small><strong>Drop Your Own File or Text</strong><p>Check a CSV export, pasted rows, text receipt, or invoice photo.</p><button className="btn primary" onClick={openBatchIntake}>Upload or Paste Data</button></div></div>
+          <div className={quickSteps[2] ? 'quick-start-step is-complete' : 'quick-start-step'}><div className="quick-start-number">{quickSteps[2] ? <Check size={16}/> : '3'}</div><div className="quick-start-copy"><small>STEP 3</small><strong>Review a Flagged Mistake</strong><p>Open a paused record, read why it was flagged, then Approve or Reject.</p><button className="btn primary" onClick={openApprovalQueue}>Open Needs Approval</button></div></div>
+        </div>
+      </section>}<section className="operator-ribbon" aria-label="Operator progress">
         <div className="operator-metric"><small>MONEY PROTECTED</small><strong key={protectedLabel} className="metric-value">{protectedLabel}</strong><span>Verified billing errors blocked</span></div>
         <div className="operator-metric"><small>HOURS SAVED</small><strong key={metrics.hoursSaved} className="metric-value">{metrics.hoursSaved.toFixed(1)} hrs</strong><span>Estimate at 2 minutes per checked record</span></div>
         <div className="operator-metric"><small>ACTIVE STREAK</small><strong key={metrics.streakDays} className="metric-value">{metrics.streakDays}-Day</strong><span>Check at least once each calendar day</span></div>
@@ -423,25 +533,25 @@ export default function Workspace() {
         {tab === 'schema' && <section className="panel"><div className="eyebrow">CONFIDENCE-GATED FIELD MAPPING</div><h2>Detect schema drift without guessing</h2><p>Exact keys, known aliases, Levenshtein similarity, and runtime type validation produce a score from 0.00 to 1.00.</p><textarea className="field mono" rows={7} value={schemaRaw} onChange={event => setSchemaRaw(event.target.value)}/><button className="btn primary" onClick={runSchemaHealing}>Analyse and self-heal</button>{schemaReport.map((item, index) => <div key={index} className="mapping-card"><div className="mapping-head"><b>{item.target}</b><span className={`status ${item.status === 'auto-patched' ? 'good' : item.status === 'approval' ? 'warn' : 'bad'}`}>{item.status}</span></div><p>{item.diagnostic}</p>{item.candidates?.slice(0, 4).map((candidate: any) => <div className="candidate" key={candidate.source}><span>{candidate.source} to {candidate.target}</span><b>{candidate.score.toFixed(2)}</b><small>{candidate.method} | type {candidate.typeMatch ? 'match' : 'mismatch'}</small></div>)}{item.patchHash && <code>SHA-256 patch: {item.patchHash}</code>}</div>)}</section>}
         {tab === 'maker' && <section className="panel"><div className="eyebrow">INDEPENDENT ADVERSARIAL AUDIT</div><h2>Maker proposal versus Checker verdict</h2><p>The Maker drafts the action. The Checker independently recomputes raw line-item math, risk flags, cumulative spend, and duplicate input hashes.</p><label>Daily spend ceiling<input className="field" type="number" value={riskLimit} onChange={event => setRiskLimit(Number(event.target.value))}/></label><button className="btn primary" onClick={runMaker}>Run independent passes</button>{makerResult && <div className="split-grid"><div className="subpanel"><h3>Maker proposal</h3><pre>{JSON.stringify(makerResult.maker, null, 2)}</pre></div><div className="subpanel"><h3>Checker audit verdict</h3><span className={`status ${makerResult.status === 'approved' ? 'good' : 'bad'}`}>{makerResult.status}</span><pre>{JSON.stringify(makerResult.checker, null, 2)}</pre></div></div>}{makerResult?.reasons?.map((reason: string) => <div className="warning-line" key={reason}>{reason}</div>)}</section>}
         {tab === 'snapshots' && <section className="panel"><div className="eyebrow">IMMUTABLE LOCAL SNAPSHOTS</div><h2>Time Machine</h2><p>Worker rule edits, self-healing patches, and Company Memory updates create versioned snapshots. Restore verifies the snapshot root and commits worker, memory, and rollback ledger changes in one IndexedDB transaction.</p><button className="btn" onClick={() => saveSnapshot('Manual snapshot').then(() => loadData())}>Create snapshot now</button>{snapshots.map(snapshot => <div key={snapshot.id} className="snapshot-row"><div><b>{new Date(snapshot.at).toLocaleString()}</b><p>{snapshot.reason}</p><small>{snapshot.workerCount} workers, {snapshot.memoryCount} memory entries</small><small>State change: {snapshot.ruleDiff}</small><code>{snapshot.rootHash}</code></div><button className="btn" onClick={() => restore(snapshot.id)}><RotateCcw size={14}/> Restore snapshot</button></div>)}</section>}
-        {tab === 'documents' && <section className="panel"><div className="eyebrow">CLIENT-SIDE DOCUMENT INTAKE</div><h2>Extract documents and receipts</h2><p>TXT, CSV, JSON, EML, pasted invoice text, and image OCR are processed in the browser. Image OCR lazy-loads Tesseract.js from a CDN only after an image is selected.</p><label className="file-drop"><Upload size={20}/> Choose a document<input type="file" accept=".txt,.csv,.json,.eml,.md,image/*" onChange={event => onDocumentFile(event.target.files?.[0])}/></label><textarea className="field mono" rows={8} value={documentText} onChange={event => setDocumentText(event.target.value)}/><button className="btn primary" disabled={loading} onClick={runDocumentText}>Extract pasted text</button>{documentResult && <div className="subpanel"><div className="mapping-head"><h3>Extracted document</h3><span className={`status ${documentResult.math.matches === false ? 'bad' : 'good'}`}>{documentResult.math.matches === false ? 'MATH MISMATCH' : 'REVIEW REQUIRED'}</span></div><div className="result-grid">{[['Vendor', documentResult.vendor], ['Document ID', documentResult.documentId], ['Date', documentResult.date], ['Currency', documentResult.currency], ['Tax', documentResult.tax], ['Weight', documentResult.weight], ['Grand total', documentResult.grandTotal], ['Computed line total', documentResult.math.computed]].map(([label, value]) => <div key={label}><small>{label}</small><b>{value ?? 'Not detected'}</b></div>)}</div>{documentResult.diagnostics.map(text => <div className="warning-line" key={text}>{text}</div>)}<pre>{JSON.stringify(documentResult.lineItems, null, 2)}</pre><button className="btn primary" onClick={pipeDocument}>Send extracted JSON to active worker</button></div>}</section>}
+        {tab === 'documents' && <section className="panel" id="document-extractor"><div className="eyebrow">CLIENT-SIDE DOCUMENT INTAKE</div><h2>Extract documents and receipts</h2><p>TXT, CSV, JSON, EML, pasted invoice text, and image OCR are processed in the browser. Image OCR lazy-loads Tesseract.js from a CDN only after an image is selected.</p><label className="file-drop"><Upload size={20}/> Choose a document<input type="file" accept=".txt,.csv,.json,.eml,.md,image/*" onChange={event => onDocumentFile(event.target.files?.[0])}/></label><textarea className="field mono" rows={8} value={documentText} onChange={event => setDocumentText(event.target.value)}/><button className="btn primary" disabled={loading} onClick={runDocumentText}>Extract pasted text</button>{documentResult && <div className="subpanel"><div className="mapping-head"><h3>Extracted document</h3><span className={`status ${documentResult.math.matches === false ? 'bad' : 'good'}`}>{documentResult.math.matches === false ? 'MATH MISMATCH' : 'REVIEW REQUIRED'}</span></div><div className="result-grid">{[['Vendor', documentResult.vendor], ['Document ID', documentResult.documentId], ['Date', documentResult.date], ['Currency', documentResult.currency], ['Tax', documentResult.tax], ['Weight', documentResult.weight], ['Grand total', documentResult.grandTotal], ['Computed line total', documentResult.math.computed]].map(([label, value]) => <div key={label}><small>{label}</small><b>{value ?? 'Not detected'}</b></div>)}</div>{documentResult.diagnostics.map(text => <div className="warning-line" key={text}>{text}</div>)}<pre>{JSON.stringify(documentResult.lineItems, null, 2)}</pre><button className="btn primary" onClick={pipeDocument}>Send extracted JSON to active worker</button></div>}</section>}
         {tab === 'legacy' && <section className="panel"><div className="eyebrow">LEGACY WORKFLOW CONVERTER</div><h2>Convert n8n, Make, and Zapier flows</h2><p>Node and connection metadata is converted to a Lenvik worker. Imported executable code is never run. Field expressions remain inert metadata.</p><div className="button-row">{legacyFixtures.map(fixture => <button className="btn" key={fixture.name} onClick={() => openFixture(fixture.raw)}>{fixture.name}</button>)}</div><textarea className="field mono" rows={10} value={legacyRaw} onChange={event => setLegacyRaw(event.target.value)}/><div className="button-row"><button className="btn primary" onClick={compileLegacy}>Compile and install worker</button><button className="btn" onClick={() => { try { const result = migrateLegacy(legacyRaw); const blob = new Blob([JSON.stringify(exportLegacy(result.worker), null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'lenvik-exported-legacy-flow.json'; a.click(); URL.revokeObjectURL(url); } catch (error) { setMessage(formatError(error)); } }}>Export to legacy JSON</button></div>{legacyResult && <div className="subpanel"><h3>{legacyResult.worker.name}</h3><p>Detected {legacyResult.source} flow with {legacyResult.sourceNodeCount} source nodes.</p><p>Trigger: {legacyResult.trigger}</p><p>Actions: {legacyResult.actions.join(', ') || 'No action metadata found'}</p><p>Conditions: {legacyResult.conditions.join(' | ') || 'No condition nodes found'}</p><p>Expressions: {legacyResult.expressions.join(', ') || 'None found'}</p><p>Glue nodes removed: {legacyResult.glueNodesRemoved.join(', ') || 'None'}</p><p className="muted">{legacyResult.warnings.join(' ')}</p><p>Connections: {legacyResult.connectionEdges.join(' | ') || 'No explicit edges found'}</p></div>}</section>}
         {tab === 'webhooks' && <section className="panel"><div className="eyebrow">EDGE AUTHENTICATION GATEWAY</div><h2>HMAC-SHA256 webhook tester</h2><p>Configure <code>LENVIK_WEBHOOK_SECRET</code> in Vercel. The browser tester signs each request using timestamp, nonce, worker ID, and exact raw body. The gateway validates freshness, signature, payload schema, and line-item math.</p><label>Webhook secret<input className="field" type="password" autoComplete="off" value={webhookSecret} onChange={event => setWebhookSecret(event.target.value)} placeholder="Same value as the Vercel environment secret"/></label><div className="button-row"><button className="btn primary" onClick={() => webhookRequest('valid')}>Send valid signature</button><button className="btn" onClick={() => webhookRequest('invalid')}>Test invalid signature</button><button className="btn" onClick={() => webhookRequest('expired')}>Test expired timestamp</button></div>{webhookResult && <pre className="terminal">{webhookResult}</pre>}<div className="warning-line">Replay note: timestamp expiry is enforced globally. Nonce reuse is blocked within the serving Edge isolate. A globally durable replay ledger requires shared durable storage, which is not included in a zero-infrastructure browser-first build.</div></section>}
 {tab === 'models' && <section className="panel"><div className="eyebrow">BROWSER DIRECT BYOK</div><h2>Optional model adapters</h2><p>Keys are stored in this browser's localStorage and are not sent to Lenvik's backend. Provider APIs may reject browser requests due to CORS or account policy. Ollama must be running locally with browser access enabled.</p><label>Provider<select className="field" value={provider} onChange={event => { const next = event.target.value as ModelProvider; setProvider(next); setProviderSettings(loadProviderSettings(next)); setProviderResult(''); }}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="groq">Groq</option><option value="ollama">Ollama local</option></select></label><div className="form-grid"><label>Model<input className="field" value={providerSettings.model} onChange={event => setProviderSettings(old => ({ ...old, model: event.target.value }))}/></label><label>API key<input className="field" type="password" autoComplete="off" value={providerSettings.apiKey ?? ''} onChange={event => setProviderSettings(old => ({ ...old, apiKey: event.target.value }))} placeholder={provider === 'ollama' ? 'Not required' : 'Key stays in this browser'}/></label></div><label>Optional base URL<input className="field" value={providerSettings.baseUrl ?? ''} onChange={event => setProviderSettings(old => ({ ...old, baseUrl: event.target.value }))} placeholder="Use provider default"/></label><div className="button-row"><button className="btn" onClick={() => { saveProviderSettings(providerSettings); setMessage('Provider settings saved to browser localStorage.'); }}>Save locally</button><button className="btn primary" disabled={loading} onClick={testModel}>Test connection</button></div><textarea className="field" rows={4} value={prompt} onChange={event => setPrompt(event.target.value)}/><button className="btn primary" disabled={loading} onClick={askModel}>Run optional reasoning step</button>{providerResult && <pre className="terminal">{providerResult}</pre>}<p className="muted">Model output is advisory text only. It never overrides deterministic validation or approves an operational action.</p></section>}
         {tab === 'b2b' && <section className="panel"><div className="eyebrow">BILATERAL NEGOTIATION</div><h2>Buyer versus supplier reconciliation</h2><p>Two isolated participant term sets use the strictest shared tolerance. Discrepancies inside tolerance are counter-proposed to a midpoint. Hard discrepancies halt settlement.</p><div className="split-grid">{([['Buyer terms', buyer, setBuyer], ['Supplier terms', supplier, setSupplier]] as const).map(([title, terms, setter]) => <div className="subpanel" key={title}><h3>{title}</h3>{(['orderId', 'quantity', 'unitPrice', 'freightWeight', 'paymentDays', 'currency'] as const).map(key => <label key={key}>{key}<input className="field" value={terms[key]} onChange={event => setter(old => ({ ...old, [key]: ['orderId', 'currency'].includes(key) ? event.target.value : Number(event.target.value) }))}/></label>)}</div>)}</div><button className="btn primary" onClick={runB2B}>Negotiate and settle</button>{b2bResult && <div className="subpanel"><div className="mapping-head"><h3>Settlement outcome</h3><span className={`status ${b2bResult.status === 'halted' ? 'bad' : 'good'}`}>{b2bResult.status}</span></div>{b2bResult.rounds.map((round: any) => <div className="round-row" key={round.round}><b>Round {round.round}</b><p>{round.action}</p><small>{round.differences.join('; ') || 'No differences'}</small></div>)}{b2bResult.receipt && <><p>ECDSA signature integrity: {b2bResult.receiptVerified ? 'verified' : 'failed'}. Signer identity is not established without a trusted key registry.</p><pre>{JSON.stringify(b2bResult.receipt, null, 2)}</pre></>}</div>}</section>}
         {tab === 'exchange' && <section className="panel"><div className="eyebrow">LOCAL BLUEPRINT CATALOGUE</div><h2>Inspect, benchmark, install, import, export</h2><p>These are bundled industry starter blueprints, not user-submitted community ratings. Each benchmark is generated by 100 deterministic synthetic records in this browser.</p><div className="button-row"><input className="field" style={{maxWidth:360}} placeholder="Filter by name or department" value={exchangeQuery} onChange={event => setExchangeQuery(event.target.value)}/><button className="btn" onClick={exportWorker}>Export current .lenvik.json</button><label className="btn file-button">Import blueprint<input type="file" accept=".json,.lenvik.json" onChange={event => importBlueprintFile(event.target.files?.[0])}/></label></div>{exchangeBlueprints().filter(({ blueprint: template }) => `${template.name} ${template.department} ${template.intent}`.toLowerCase().includes(exchangeQuery.toLowerCase())).map(({ blueprint: template }) => <div className="exchange-row" key={template.name}><div><b>{template.name}</b><p>{template.department} | {template.rules.length} deterministic rules</p><small>Rule preview: {template.rules.map(rule => rule.kind).join(', ')}</small>{benchmark[template.id] && <small>100-record benchmark: {benchmark[template.id].approved} approved, {benchmark[template.id].review} review, {benchmark[template.id].rejected} rejected</small>}</div><div className="button-row"><button className="btn" onClick={async () => { const result = await benchmarkBlueprint(template); setBenchmark(old => ({ ...old, [template.id]: result })); }}>Benchmark 100</button><button className="btn primary" onClick={() => installBlueprint(template)}>Install to workspace</button></div></div>)}</section>}
-{tab === 'approvals' && <section className="panel"><div className="eyebrow">HUMAN CONTROL POINT</div><h2>{pendingCount} pending decisions</h2>{approvals.length ? approvals.map(item => <div className="approval-row" key={item.id}><div><div className="mapping-head"><b>{item.title}</b><span className={`status ${item.status === 'review' ? 'warn' : item.status === 'approved' ? 'good' : 'bad'}`}>{item.status}</span></div><small>{item.kind} | {new Date(item.at).toLocaleString()}</small><p>{item.detail}</p>{item.candidates && <div>{(item.candidates as any[]).map((candidate: any) => <div className="candidate" key={candidate.source}><span>{candidate.source} to {candidate.target} | {candidate.score.toFixed(2)}</span><button className="btn primary" onClick={() => confirmSchemaMapping(item, candidate)}>Confirm this mapping</button></div>)}</div>}</div>{item.status === 'review' && item.kind !== 'Schema Ambiguity Review' && <div className="button-row"><button className="btn primary" onClick={() => approve(item, 'approved')}>Approve</button><button className="btn" onClick={() => approve(item, 'rejected')}>Reject</button></div>}</div>) : <p>No review items.</p>}</section>}
+{tab === 'approvals' && <section className="panel" id="needs-approval-panel"><div className="eyebrow">HUMAN CONTROL POINT</div><h2>{pendingCount} pending decisions</h2><p>Failed checks stop here instead of moving forward. Read the reason and record, then choose Approve or Reject. Your decision is saved in History &amp; Trust.</p>{approvals.length ? approvals.map(item => <div className="approval-row" key={item.id}><div><div className="mapping-head"><b>{item.title}</b><span className={`status ${item.status === 'review' ? 'warn' : item.status === 'approved' ? 'good' : 'bad'}`}>{item.status}</span></div><small>{item.kind} | {new Date(item.at).toLocaleString()}</small><p>{item.detail}</p>{item.candidates && <div>{(item.candidates as any[]).map((candidate: any) => <div className="candidate" key={candidate.source}><span>{candidate.source} to {candidate.target} | {candidate.score.toFixed(2)}</span><button className="btn primary" onClick={() => confirmSchemaMapping(item, candidate)}>Confirm this mapping</button></div>)}</div>}</div>{item.status === 'review' && item.kind !== 'Schema Ambiguity Review' && <div className="button-row"><button className="btn primary" onClick={() => approve(item, 'approved')}>Approve</button><button className="btn" onClick={() => approve(item, 'rejected')}>Reject</button></div>}</div>) : <p>No review items.</p>}</section>}
         {tab === 'workers' && <>
-          <section className="panel morning-panel">
-            <div className="panel-heading"><div><div className="eyebrow">MORNING BATCH DROP</div><h2>Start the day with one clean sweep</h2><p>Drop a file, paste rows from Excel or WhatsApp, or run the five-record sample.</p></div><span className="pill good">BROWSER ONLY</span></div>
+          <section className="panel morning-panel" id="morning-batch-drop">
+            <div className="panel-heading"><div><div className="eyebrow">MORNING BATCH DROP</div><h2>Start the day with one clean sweep</h2><p>Drop any CSV, an Excel or Google Sheets export saved as CSV, a text receipt, or an invoice photo. You can also paste rows from email or WhatsApp.</p></div><span className="pill good">BROWSER ONLY</span></div>
             <button className="btn primary" disabled={loading} onClick={runMorningBatch}>Load Morning Batch (5 Mixed Invoices)</button>
             <div className={'batch-dropzone' + (batchDragOver ? ' dragging' : '')}
               onDragOver={event => { event.preventDefault(); setBatchDragOver(true); }}
               onDragLeave={() => setBatchDragOver(false)}
               onDrop={event => { event.preventDefault(); setBatchDragOver(false); void handleBatchFile(event.dataTransfer.files?.[0]); }}>
-              <Upload size={26}/><strong>Drop CSV, TXT, JSON, or receipt photo here</strong><span>Or choose a file from this device</span>
+              <Upload size={26}/><strong>Drop a CSV export, text receipt, or invoice photo</strong><span>Export Excel or Google Sheets as CSV first. TXT and JSON files are also supported.</span>
               <label className="btn file-button">Choose file<input type="file" accept=".csv,.txt,.json,.eml,.md,image/*" onChange={event => void handleBatchFile(event.target.files?.[0])}/></label>
             </div>
-            <label className="batch-paste-label">Paste rows from Excel or WhatsApp<textarea className="field" rows={4} value={batchPaste} onChange={event => setBatchPaste(event.target.value)} placeholder="Paste a CSV table, tab-separated spreadsheet rows, or a single invoice text block."/></label>
+            <label className="batch-paste-label">Paste rows or messages from Excel, email, or WhatsApp<textarea className="field" rows={4} value={batchPaste} onChange={event => setBatchPaste(event.target.value)} placeholder="Paste a CSV table, tab-separated spreadsheet rows, or a single invoice text block."/></label>
             <div className="button-row"><button className="btn" disabled={loading || !batchPaste.trim()} onClick={() => void processBatchText(batchPaste)}>Check pasted records</button>{loading && <span className="muted">Checking records in this browser...</span>}</div>
             {batchSummary && <div className="batch-summary" role="status">{batchSummary}</div>}
             {batchOutcomes.length > 0 && <div className="batch-results" aria-label="Morning batch results">{batchOutcomes.map((item, index) => <div className={item.status === 'approved' ? 'batch-result batch-result-good' : 'batch-result batch-result-review'} key={item.id + '-' + index}><b>{item.status === 'approved' ? '✓' : '!'}</b><span>{item.id}</span><small>{item.status === 'approved' ? 'Auto-approved' : 'Needs Approval'}{item.protectedAmount > 0 ? ' · ' + currencyText(item.protectedAmount, item.currency) + ' protected' : ''}</small></div>)}</div>}
@@ -450,6 +560,17 @@ export default function Workspace() {
         </>}
         {tab === 'ledger' && <section className="panel"><div className="eyebrow">VERIFIED PROOF RECEIPTS</div><div className="panel-heading"><div><h2>{ledger.length} audit events</h2><p>Browser-generated hashes help identify changes to recorded data.</p></div><button className="btn primary" onClick={async () => { try { const summary = 'Lenvik Audit Summary\\n' + metrics.recordsProcessed + ' documents checked, ' + metrics.protectedRecords + ' billing errors blocked, ' + protectedLabel + ' protected in ' + (metrics.totalComputeMs / 1000).toFixed(1) + 's total compute.\\n' + metrics.streakDays + '-day active streak. Level ' + rank.level + ': ' + rank.title + '.'; await navigator.clipboard.writeText(summary); setMessage('Savings summary copied. Paste it into your team chat or weekly update.'); } catch { setMessage('Clipboard access is unavailable in this browser.'); } }}>Copy Savings Summary</button></div>{ledger.map(entry => <div className="ledger-row" key={entry.id}><div><b>{entry.worker} | {entry.status}</b><p>{new Date(entry.at).toLocaleString()} | {entry.summary}</p><code>{entry.hash}</code></div></div>)}</section>}
         {tab === 'memory' && <section className="panel"><div className="eyebrow">COMPANY MEMORY</div><h2>Trusted vendors and customers</h2><div className="form-grid"><label>Entity<input className="field" value={entityName} onChange={event => setEntityName(event.target.value)}/></label><label>Trust score<input className="field" type="number" min={0} max={100} value={trustScore} onChange={event => setTrustScore(Number(event.target.value))}/></label></div><div className="button-row"><button className="btn primary" onClick={saveMemory}>Flag and version entity</button></div>{memory.map(item => <div className="exchange-row" key={item.id}><div><b>{item.entity}</b><p>Trust score: {item.trustScore} | Flagged: {String(item.flagged)} | Today spend: {item.dailySpend?.[new Date().toISOString().slice(0, 10)] ?? 0}</p></div><div className="button-row"><span className={`status ${item.flagged ? 'warn' : 'good'}`}>{item.flagged ? 'REVIEW' : 'CLEAR'}</span>{item.flagged && <button className="btn" onClick={async () => { const next = { ...item, flagged: false, updatedAt: Date.now() }; await putRecord('memory', next); await saveSnapshot(`Company Memory risk flag cleared: ${item.entity}`); await loadData(); }}>Clear risk flag</button>}</div></div>)}</section>}
+      {connectOpen && <div className="connect-overlay" onMouseDown={() => setConnectOpen(false)}>
+        <section className="connect-drawer" role="dialog" aria-modal="true" aria-labelledby="connect-title" onMouseDown={event => event.stopPropagation()}>
+          <div className="connect-header"><div><div className="eyebrow">CONNECT YOUR DAILY WORK</div><h2 id="connect-title">How to Connect</h2><p>Choose the easiest way to get your daily records into Lenvik.</p></div><button className="btn connect-close" aria-label="Close connection guide" onClick={() => setConnectOpen(false)}><X size={17}/></button></div>
+          <div className="connect-method-grid">
+            <article className="connect-method"><div className="connect-method-title"><span>METHOD 1</span><b>Drag &amp; Drop Daily Files</b><i>ZERO SETUP</i></div><p>Export your orders, invoices, or inventory from Excel, Google Sheets, or your accounting software as a CSV or TXT file. Open Run &amp; Check Data and drop it into the file area. Lenvik checks each usable row in your browser.</p><button className="btn primary" onClick={openBatchIntake}>Open Run &amp; Check Data</button></article>
+            <article className="connect-method"><div className="connect-method-title"><span>METHOD 2</span><b>Paste From Email or WhatsApp</b></div><p>Copy a supplier quote, bill, or order message from Gmail or WhatsApp. Open Document Extractor, paste the text, select Extract pasted text, review the fields, and send the result to your active worker. Invoice photos can also be selected for text extraction.</p><button className="btn primary" onClick={openDocumentExtractor}>Open Document Extractor</button></article>
+            <article className="connect-method connect-method-wide"><div className="connect-method-title"><span>METHOD 3</span><b>Connect an App With a Webhook URL</b></div><p>Use this URL as the destination for an HTTP POST workflow in Shopify, Typeform, Google Forms, Zapier, Make, or n8n.</p><div className="connect-webhook-row"><code>{webhookUrl || 'Preparing your worker URL...'}</code><button className="btn primary" onClick={() => void copyWebhookUrl()} disabled={!webhookUrl}><Copy size={14}/> Copy Your Worker Webhook URL</button></div><ol><li>Copy your unique Lenvik Webhook URL.</li><li>Paste it into the Send Webhook or HTTP POST action in your app or automation.</li><li>Each signed submission is checked for its authentication, JSON shape, and line-item math before an acceptance receipt is returned.</li></ol><div className="connect-note"><strong>Important setup and current limit</strong><p>Set <code>LENVIK_WEBHOOK_SECRET</code> in Vercel. Each request must include <code>x-lenvik-timestamp</code>, <code>x-lenvik-nonce</code>, and an HMAC-SHA256 <code>x-lenvik-signature</code>. A Make or n8n step can create these headers; a basic POST action alone is not enough. This endpoint currently validates authenticated intake and line-item math. It does not load your browser-saved worker rules or place records in Needs Approval.</p></div></article>
+            <article className="connect-method connect-method-wide"><div className="connect-method-title"><span>METHOD 4</span><b>Optional AI Brain (BYOK)</b></div><p>Lenvik's math, duplicate, and rule checks work free without any API key. Add your own Gemini, Groq, or OpenAI key only when you want a model to read complex contracts or long emails. Keys entered here stay in this browser.</p><button className="btn" onClick={openModelConnections}>Open Model Connections</button></article>
+          </div>
+        </section>
+      </div>}
       </main>
     </div>
   </div>;
