@@ -1,7 +1,7 @@
 import { digest } from '@/lib/engine/ledger';
 const DATABASE = 'lenvik';
-const VERSION = 2;
-const STORES = ['workers', 'ledger', 'approvals', 'memory', 'snapshots'];
+const VERSION = 3;
+const STORES = ['workers', 'ledger', 'approvals', 'memory', 'snapshots', 'operatorMetrics'];
 export function openDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('IndexedDB is unavailable in this environment'));
   return new Promise((resolve, reject) => {

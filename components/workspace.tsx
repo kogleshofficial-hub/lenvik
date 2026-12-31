@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Activity, ArrowDownToLine, Boxes, Check, Database, Download, FileText, GitBranch, History, KeyRound, LayoutDashboard, LockKeyhole, Play, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Upload, Workflow, Zap } from 'lucide-react';
 import { compileIntent, templates } from '@/lib/engine/compiler';
@@ -15,14 +15,17 @@ import { loadProviderSettings, saveProviderSettings, testProvider, reasonWithPro
 import { reconcileBilateral, verifyBilateralReceipt, type TradeTerms } from '@/lib/engine/b2b-reconciler';
 import { benchmarkBlueprint, exchangeBlueprints, exportSignedBlueprint, importSignedBlueprint } from '@/lib/engine/exchange';
 import type { ApprovalItem, EntityMemory, LedgerEntry, WorkerBlueprint } from '@/lib/engine/types';
+import DocumentCard from '@/components/document-card';
+import { advanceOperatorMetrics, emptyOperatorMetrics, operatorRank, protectedAmount, type OperatorMetrics } from '@/lib/engine/operator-metrics';
+import { currencyText, morningDemoRecords, normalizeBatchRecord, parseBatchText, visualChecks } from '@/lib/engine/batch';
 
 type Tab = 'studio' | 'chaos' | 'schema' | 'maker' | 'snapshots' | 'documents' | 'legacy' | 'webhooks' | 'models' | 'b2b' | 'exchange' | 'approvals' | 'workers' | 'ledger' | 'memory';
 const nav: [Tab, string, any][] = [
   ['studio', 'Create Worker', LayoutDashboard], ['workers', 'Run & Check Data', Activity], ['approvals', 'Needs Approval', ShieldCheck], ['ledger', 'History & Trust', History],
-  ['chaos', 'Chaos Stress Lab', ShieldAlert], ['schema', 'Schema Drift & Self-Healer', GitBranch], ['maker', 'Maker-Checker Consensus', Check], ['webhooks', 'Webhook Gateway & Live HMAC Tester', LockKeyhole], ['models', 'AI Model Bridge', KeyRound], ['b2b', 'B2B Bilateral Handshake', Boxes], ['exchange', 'Worker Blueprint Exchange', Zap], ['documents', 'Documents & Receipts', FileText], ['legacy', 'Legacy Workflow Import', Workflow], ['snapshots', 'History & Rollback', History], ['memory', 'Trusted Vendors & Customers', Database]
+  ['chaos', 'Chaos Stress Lab', ShieldAlert], ['schema', 'Schema Drift & Self-Healer', GitBranch], ['maker', 'Maker-Checker Consensus', Check], ['webhooks', 'Webhook Gateway & Live HMAC Tester', LockKeyhole], ['models', 'Model Connections', KeyRound], ['b2b', 'B2B Bilateral Handshake', Boxes], ['exchange', 'Worker Blueprint Exchange', Zap], ['documents', 'Documents & Receipts', FileText], ['legacy', 'Legacy Workflow Import', Workflow], ['snapshots', 'History & Rollback', History], ['memory', 'Trusted Vendors & Customers', Database]
 ];
 const primaryNavigation: [Tab,string,any,'create'|'run'|'approval'|'trust'][] = [ ['studio','Create Worker',LayoutDashboard,'create'], ['workers','Run & Check Data',Activity,'run'], ['approvals','Needs Approval',ShieldCheck,'approval'], ['ledger','History & Trust',History,'trust'] ];
-const labNavigation: [Tab,string,any][] = [ ['chaos','Chaos Stress Lab',ShieldAlert], ['schema','Schema Drift & Self-Healer',GitBranch], ['maker','Maker-Checker Consensus',Check], ['webhooks','Webhook Gateway & Live HMAC Tester',LockKeyhole], ['models','AI Model Bridge (BYOK Keys)',KeyRound], ['b2b','B2B Bilateral Handshake',Boxes], ['exchange','Worker Blueprint Exchange',Zap] ];
+const labNavigation: [Tab,string,any][] = [ ['chaos','Chaos Stress Lab',ShieldAlert], ['schema','Schema Drift & Self-Healer',GitBranch], ['maker','Maker-Checker Consensus',Check], ['webhooks','Webhook Gateway & Live HMAC Tester',LockKeyhole], ['models','Model Connections (BYOK Keys)',KeyRound], ['b2b','B2B Bilateral Handshake',Boxes], ['exchange','Worker Blueprint Exchange',Zap] ];
 const starter = templates[0];
 const emptyTrade: TradeTerms = { orderId: 'PO-2026-041', quantity: 120, unitPrice: 18.5, freightWeight: 560, paymentDays: 30, currency: 'USD' };
 const defaultSchema = [{ field: 'id', type: 'string' as const, required: true, aliases: ['invoice id', 'document id'] }, { field: 'entity', type: 'string' as const, required: true, aliases: ['vendor', 'supplier'] }, { field: 'amount', type: 'number' as const, required: true, aliases: ['grand total', 'total'] }, { field: 'date', type: 'date' as const, aliases: ['invoice date'] }, { field: 'taxId', type: 'string' as const, required: true, aliases: ['vat number', 'tax number'] }];
@@ -54,6 +57,17 @@ export default function Workspace() {
   const [labOpen, setLabOpen] = useState(false);
   const [built, setBuilt] = useState(false);
   const [lastRunStatus, setLastRunStatus] = useState<string|null>(null);
+  const [metrics, setMetrics] = useState<OperatorMetrics>(emptyOperatorMetrics());
+  const metricsRef = useRef<OperatorMetrics>(emptyOperatorMetrics());
+  const [cardChecks, setCardChecks] = useState<Array<{ label: string; passed: boolean; detail: string }>>([]);
+  const [cardStatus, setCardStatus] = useState<'ready'|'checking'|'approved'|'review'|'rejected'>('ready');
+  const [cardBlockedMessage, setCardBlockedMessage] = useState<string|null>(null);
+  const [scanStep, setScanStep] = useState(-1);
+  const scanTimerRef = useRef<number|null>(null);
+  const [batchPaste, setBatchPaste] = useState('');
+  const [batchDragOver, setBatchDragOver] = useState(false);
+  const [batchSummary, setBatchSummary] = useState<string|null>(null);
+  const [batchOutcomes, setBatchOutcomes] = useState<Array<{ id: string; status: string; protectedAmount: number; currency: string }>>([]);
   const [worker, setWorker] = useState<WorkerBlueprint>(() => compileIntent(starter.intent));
   const [workers, setWorkers] = useState<WorkerBlueprint[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
@@ -89,27 +103,32 @@ export default function Workspace() {
 
   const pendingCount = approvals.filter(item => item.status === 'review').length;
   const loadData = async () => {
-    const [w, l, a, m, s] = await Promise.all([getRecords<WorkerBlueprint>('workers'), getRecords<LedgerEntry>('ledger'), getRecords<ApprovalItem>('approvals'), getRecords<EntityMemory>('memory'), getRecords<any>('snapshots')]);
+    const [w, l, a, m, s, storedMetrics] = await Promise.all([getRecords<WorkerBlueprint>('workers'), getRecords<LedgerEntry>('ledger'), getRecords<ApprovalItem>('approvals'), getRecords<EntityMemory>('memory'), getRecords<any>('snapshots'), getRecords<OperatorMetrics>('operatorMetrics')]);
     setWorkers(w); setLedger(l.sort((x, y) => y.at - x.at)); setApprovals(a); setMemory(m); setSnapshots(s.sort((x, y) => y.at - x.at));
+    const nextMetrics = storedMetrics[0] ?? emptyOperatorMetrics(); metricsRef.current = nextMetrics; setMetrics(nextMetrics);
   };
   useEffect(() => {
     const handoff = sessionStorage.getItem('lenvik:handoff');
     if (handoff) {
       sessionStorage.removeItem('lenvik:handoff');
       try {
-        const parsed = JSON.parse(handoff) as { intent: string; payload?: Record<string, unknown>; worker?: WorkerBlueprint };
+        const parsed = JSON.parse(handoff) as { intent: string; payload?: Record<string, unknown>; worker?: WorkerBlueprint; challenge?: { sampleOnly?: boolean; flaggedAmount?: number; result?: string } };
         const next = parsed.worker && parsed.worker.intent === parsed.intent ? parsed.worker : compileIntent(parsed.intent);
         setWorker(next);
         setPayloadText(JSON.stringify(parsed.payload ?? samplePayloadForIntent(parsed.intent), null, 2));
         setBuilt(true);
         setPrimaryGroup('create');
-        putRecord('workers', next).then(() => saveSnapshot('Imported from homepage live sandbox', 'Intent and sample payload handed off from /')).then(loadData).then(() => setMessage('Homepage worker installed and selected in this workspace.')).catch(error => setMessage(`Workspace handoff failed: ${formatError(error)}`));
+        putRecord('workers', next).then(() => saveSnapshot('Imported from homepage live sandbox', 'Intent and sample payload handed off from /')).then(loadData).then(() => setMessage(parsed.challenge?.sampleOnly ? 'Challenge progress loaded. The ' + currencyText(Number(parsed.challenge.flaggedAmount ?? 0), 'USD') + ' discrepancy is a sample, not a real saving.' : 'Homepage worker installed and selected in this workspace.')).catch(error => setMessage(`Workspace handoff failed: ${formatError(error)}`));
       } catch (error) { setMessage(`Homepage handoff could not be read: ${formatError(error)}`); }
     } else {
       loadData().catch(error => setMessage(`Local storage initialization failed: ${formatError(error)}`));
     }
   }, []);
   const flagged = useMemo(() => memory.filter(item => item.flagged).map(item => item.entity), [memory]);
+  const cardPayload = useMemo<Record<string, unknown>>(() => { try { const value = JSON.parse(payloadText) as unknown; return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { return {}; } }, [payloadText]);
+  const rank = operatorRank(metrics.recordsProcessed);
+  const protectedCurrency = Object.entries(metrics.moneyProtectedByCurrency).sort((a, b) => b[1] - a[1])[0];
+  const protectedLabel = protectedCurrency ? new Intl.NumberFormat('en-US', { style: 'currency', currency: protectedCurrency[0] }).format(protectedCurrency[1]) + (Object.keys(metrics.moneyProtectedByCurrency).length > 1 ? ' + other currencies' : '') : '$0.00';
   const saveSnapshot = async (reason: string, diff = reason) => { const snapshot = await captureSnapshot(reason, diff); setSnapshots(old => [snapshot, ...old]); return snapshot; };
   const saveCurrentWorker = async (next = worker, reason = 'Worker rules saved') => {
     const previous = workers.find(item => item.id === next.id); const oldRules = previous?.rules ?? []; const diff = JSON.stringify(oldRules) === JSON.stringify(next.rules) ? 'Schema or worker metadata updated' : `Rules changed: ${oldRules.map(rule => rule.label).join(', ') || 'none'} -> ${next.rules.map(rule => rule.label).join(', ')}`;
@@ -120,24 +139,164 @@ export default function Workspace() {
   const runGoodSample = () => { const sample = samplePayloadForIntent(worker.intent, 'good'); setPayloadText(JSON.stringify(sample, null, 2)); void runWorker(sample); };
   const runBadSample = () => { const sample = samplePayloadForIntent(worker.intent, 'bad'); setPayloadText(JSON.stringify(sample, null, 2)); void runWorker(sample); };
   const saveAndActivate = async () => { await saveCurrentWorker(worker, 'Worker saved and activated'); setMessage(worker.name + ' saved to this browser and set as the active worker.'); };
-  const runWorker = async (incoming?: Record<string, unknown>) => {
+  const runWorker = async (incoming?: Record<string, unknown>, seenOverride?: string[], animate = true, workerOverride?: WorkerBlueprint): Promise<{ status: string; id: string; protectedAmount: number; currency: string } | null> => {
+    const startedAt = performance.now();
     try {
+      const activeWorker = workerOverride ?? worker;
       const payload = incoming ?? JSON.parse(payloadText);
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Worker input must be a JSON object');
-      const base = evaluate(worker, payload, ledger.map(entry => String((entry.payload as any)?.id ?? '')), flagged);
-      let finalStatus: string = base.status; let detail = base.reasons.join('; ') || 'All configured rules passed'; let maker: any;
-      if (worker.makerChecker || (typeof payload.amount === 'number' && payload.amount >= (worker.riskThreshold ?? riskLimit))) {
-        maker = await runMakerChecker(worker, payload, memory, ledger.map(entry => entry.inputHash ?? ''), riskLimit);
+      const seen = seenOverride ?? ledger.map(entry => String((entry.payload as any)?.id ?? ''));
+      const base = evaluate(activeWorker, payload, seen, flagged);
+      let finalStatus: string = base.status;
+      let detail = base.reasons.join('; ') || 'All configured checks passed';
+      let maker: any;
+      if (activeWorker.makerChecker || (typeof payload.amount === 'number' && payload.amount >= (activeWorker.riskThreshold ?? riskLimit))) {
+        maker = await runMakerChecker(activeWorker, payload, memory, ledger.map(entry => entry.inputHash ?? ''), riskLimit);
         if (maker.status === 'blocked') { finalStatus = 'review'; detail = maker.reasons.join('; '); }
       }
+      const elapsedMs = Math.max(0, performance.now() - startedAt);
       const inputHash = await digest(payload);
-      const receipt = await digest({ workerId: worker.id, payload, base, maker, at: Date.now() });
-      const entry: LedgerEntry = { id: crypto.randomUUID(), at: Date.now(), worker: worker.name, workerId: worker.id, status: finalStatus, summary: detail, hash: receipt, inputHash, payload };
-      await putRecord('ledger', entry); setLedger(old => [entry, ...old]);
-      if (finalStatus === 'approved' && typeof payload.amount === 'number' && payload.amount > 0) { const entity = String(payload.entity); const entityRecord = memory.find(item => item.entity === entity); const dateKey = new Date().toISOString().slice(0, 10); const current = entityRecord ?? { id: entity.toLowerCase(), entity, flagged: false, trustScore: 100, updatedAt: Date.now(), dailySpend: {} }; const nextMemory = { ...current, dailySpend: { ...(current.dailySpend ?? {}), [dateKey]: (current.dailySpend?.[dateKey] ?? 0) + payload.amount }, updatedAt: Date.now() }; await putRecord('memory', nextMemory); setMemory(old => [nextMemory, ...old.filter(item => item.id !== nextMemory.id)]); await saveSnapshot(`Company Memory daily spend changed: ${entity}`, `Daily spend ${dateKey}: +${payload.amount}`); }
-      if (finalStatus !== 'approved') { const approval: ApprovalItem = { id: crypto.randomUUID(), at: Date.now(), kind: maker ? 'Maker Checker Escalation' : 'Worker Rule Review', title: `${worker.name} requires review`, status: 'review', detail, payload }; await putRecord('approvals', approval); setApprovals(old => [approval, ...old]); }
-      setMakerResult(maker ?? null); setLastRunStatus(finalStatus); setMessage(finalStatus === 'approved' ? 'Record passed the Automatic Safety Checks.' : 'Execution paused. A review item was added to Needs Approval.');
-    } catch (error) { setMessage(`Execution refused: ${formatError(error)}`); }
+      const receipt = await digest({ workerId: activeWorker.id, payload, base, maker, at: Date.now() });
+      const entry: LedgerEntry = { id: crypto.randomUUID(), at: Date.now(), worker: activeWorker.name, workerId: activeWorker.id, status: finalStatus, summary: detail, hash: receipt, inputHash, payload };
+      await putRecord('ledger', entry);
+      setLedger(old => [entry, ...old]);
+      if (finalStatus === 'approved' && typeof payload.amount === 'number' && payload.amount > 0) {
+        const entity = String(payload.entity);
+        const entityRecord = memory.find(item => item.entity === entity);
+        const dateKey = new Date().toISOString().slice(0, 10);
+        const current = entityRecord ?? { id: entity.toLowerCase(), entity, flagged: false, trustScore: 100, updatedAt: Date.now(), dailySpend: {} };
+        const nextMemory = { ...current, dailySpend: { ...(current.dailySpend ?? {}), [dateKey]: (current.dailySpend?.[dateKey] ?? 0) + payload.amount }, updatedAt: Date.now() };
+        await putRecord('memory', nextMemory);
+        setMemory(old => [nextMemory, ...old.filter(item => item.id !== nextMemory.id)]);
+        await saveSnapshot('Company Memory daily spend changed: ' + entity, 'Daily spend ' + dateKey + ': +' + payload.amount);
+      }
+      if (finalStatus !== 'approved') {
+        const approval: ApprovalItem = { id: crypto.randomUUID(), at: Date.now(), kind: maker ? 'Maker Checker Escalation' : 'Worker Rule Review', title: activeWorker.name + ' requires review', status: 'review', detail, payload };
+        await putRecord('approvals', approval);
+        setApprovals(old => [approval, ...old]);
+      }
+      const nextMetrics = advanceOperatorMetrics(metricsRef.current, payload, finalStatus, base.checks, elapsedMs);
+      metricsRef.current = nextMetrics;
+      setMetrics(nextMetrics);
+      await putRecord('operatorMetrics', nextMetrics);
+      if (animate) {
+        const visual = visualChecks(payload, base.checks);
+        setCardChecks(visual.checks);
+        setCardBlockedMessage(visual.blockedMessage);
+        setCardStatus('checking');
+        setScanStep(0);
+        if (scanTimerRef.current !== null) window.clearInterval(scanTimerRef.current);
+        let step = 0;
+        scanTimerRef.current = window.setInterval(() => {
+          step += 1;
+          setScanStep(step);
+          if (step >= visual.checks.length) {
+            if (scanTimerRef.current !== null) window.clearInterval(scanTimerRef.current);
+            scanTimerRef.current = null;
+            setCardStatus(finalStatus === 'approved' ? 'approved' : finalStatus === 'review' ? 'review' : 'rejected');
+          }
+        }, 100);
+      }
+      setMakerResult(maker ?? null);
+      setLastRunStatus(finalStatus);
+      setMessage(finalStatus === 'approved' ? 'Record passed the Automatic Safety Checks.' : 'Execution paused. A review item was added to Needs Approval.');
+      return {
+        status: finalStatus,
+        id: String(payload.id ?? ''),
+        protectedAmount: finalStatus === 'approved' ? 0 : protectedAmount(payload, base.checks),
+        currency: typeof payload.currency === 'string' ? payload.currency : 'USD'
+      };
+    } catch (error) {
+      setMessage('Execution refused: ' + formatError(error));
+      return null;
+    }
+  };
+  const runBatchRecords = async (records: Record<string, unknown>[], batchWorker: WorkerBlueprint = worker) => {
+    if (!records.length) { setMessage('No usable records were found in that file or paste.'); return; }
+    setLoading(true);
+    setBatchSummary(null);
+    setBatchOutcomes([]);
+    try {
+      const outcomes: Array<{ id: string; status: string; protectedAmount: number; currency: string }> = [];
+      let seen = ledger.map(entry => String((entry.payload as any)?.id ?? ''));
+      let approved = 0;
+      let caught = 0;
+      let saved = 0;
+      for (const record of records) {
+        const outcome = await runWorker(record, seen, false, batchWorker);
+        if (!outcome) continue;
+        outcomes.push(outcome);
+        if (outcome.id) seen = [...seen, outcome.id];
+        if (outcome.status === 'approved') approved += 1;
+        else caught += 1;
+        if (outcome.currency === 'USD') saved += outcome.protectedAmount;
+      }
+      setBatchOutcomes(outcomes);
+      const summary = 'Batch complete: ' + approved + ' auto-approved, ' + caught + ' mistakes caught (' +
+        currencyText(saved, 'USD') + ' protected in this sample run).';
+      setBatchSummary(summary);
+      setMessage(summary);
+    } catch (error) {
+      setMessage('Batch processing stopped: ' + formatError(error));
+    } finally {
+      setLoading(false);
+    }
+  };
+  const runMorningBatch = async () => {
+    setBatchPaste('');
+    const batchWorker = compileIntent('When an invoice arrives, reconcile line items against subtotal and tax, block duplicate invoice IDs, check vendor trust, and require essential invoice details.');
+    const runId = String(Date.now()).slice(-7);
+    const firstId = 'INV-M' + runId + '-01';
+    const demo = morningDemoRecords().map((record, index) => {
+      const id = index === 4 ? firstId : 'INV-M' + runId + '-0' + (index + 1);
+      return { ...record, id, invoiceId: id };
+    });
+    await runBatchRecords(demo, batchWorker);
+  };
+  const payloadFromExtracted = (result: ExtractedDocument): Record<string, unknown> => ({
+    id: result.documentId ?? 'DOC-' + Date.now(),
+    invoiceId: result.documentId ?? 'DOC-' + Date.now(),
+    entity: result.vendor ?? '',
+    vendor: result.vendor ?? '',
+    amount: result.grandTotal ?? 0,
+    subtotal: result.math.computed,
+    tax: result.tax ?? 0,
+    total: result.grandTotal ?? 0,
+    lineItems: result.lineItems,
+    currency: result.currency ?? 'USD'
+  });
+  const processBatchText = async (text: string, sourceName = 'pasted-batch.txt') => {
+    let records = parseBatchText(text).map(normalizeBatchRecord);
+    if (!records.length) {
+      const extracted = extractDocumentText(text, sourceName);
+      if (!extracted.vendor && !extracted.documentId && extracted.grandTotal === null) {
+        setMessage('Could not find invoice rows. Paste a CSV table, JSON records, or one invoice text block.');
+        return;
+      }
+      records = [payloadFromExtracted(extracted)];
+    }
+    await runBatchRecords(records);
+  };
+  const handleBatchFile = async (file?: File) => {
+    if (!file) return;
+    setLoading(true);
+    try {
+      if (file.type.startsWith('image/')) {
+        const extracted = await extractFile(file);
+        setDocumentResult(extracted);
+        setDocumentText(extracted.source);
+        setLoading(false);
+        await runBatchRecords([payloadFromExtracted(extracted)]);
+        return;
+      }
+      const text = await file.text();
+      setBatchPaste(text);
+      setLoading(false);
+      await processBatchText(text, file.name);
+    } catch (error) {
+      setMessage('Could not process this file: ' + formatError(error));
+      setLoading(false);
+    }
   };
   const runSchemaHealing = async () => {
     try {
@@ -233,7 +392,12 @@ export default function Workspace() {
   </div>
   <div className="side-foot"><span>Browser-local execution</span><b>Infrastructure $0.00</b></div>
 </aside>
-      <main className="content"><div className="content-head"><div><div className="eyebrow">AUTONOMOUS OPERATIONS WORKSPACE</div><h1>{nav.find(item => item[0] === tab)?.[1]}</h1></div><button className="btn subtle" onClick={() => loadData().then(() => setMessage('Workspace state refreshed.'))}><RefreshCw size={14}/> Refresh state</button></div>
+      <main className="content"><section className="operator-ribbon" aria-label="Operator progress">
+        <div className="operator-metric"><small>MONEY PROTECTED</small><strong key={protectedLabel} className="metric-value">{protectedLabel}</strong><span>Verified billing errors blocked</span></div>
+        <div className="operator-metric"><small>HOURS SAVED</small><strong key={metrics.hoursSaved} className="metric-value">{metrics.hoursSaved.toFixed(1)} hrs</strong><span>Estimate at 2 minutes per checked record</span></div>
+        <div className="operator-metric"><small>ACTIVE STREAK</small><strong key={metrics.streakDays} className="metric-value">{metrics.streakDays}-Day</strong><span>Check at least once each calendar day</span></div>
+        <div className="operator-metric rank-metric"><small>OPERATOR RANK</small><strong>Level {rank.level}: {rank.title}</strong><span>{metrics.recordsProcessed} records checked</span><div className="rank-track"><i style={{width: rank.progress + '%'}} /></div><small>{rank.next ? metrics.recordsProcessed + ' / ' + rank.next + ' records to next level' : 'Top level reached'}</small></div>
+      </section><div className="content-head"><div><div className="eyebrow">OPERATIONS WORKSPACE</div><h1>{nav.find(item => item[0] === tab)?.[1]}</h1></div><button className="btn subtle" onClick={() => loadData().then(() => setMessage('Workspace state refreshed.'))}><RefreshCw size={14}/> Refresh state</button></div>
   {!labNavigation.some(([id]) => id === tab) && <div className="group-nav">{(primaryGroup === 'create' ? [['studio','Build Worker'],['legacy','Import workflow'],['exchange','Blueprint library']] : primaryGroup === 'run' ? [['workers','Active Workers'],['documents','Documents & Receipts']] : primaryGroup === 'trust' ? [['ledger','Audit Ledger'],['memory','Trusted Vendors & Customers'],['snapshots','History & Rollback']] : [['approvals','Review decisions']]).map(([id,label]) => <button key={id} className={tab === id ? 'group-nav-item active' : 'group-nav-item'} onClick={() => setTab(id as Tab)}>{label}</button>)}</div>}
   {message && <div className="notice toast" role="status" aria-live="polite"><span>{message}</span><button onClick={() => setMessage('')} aria-label="Dismiss message">×</button></div>}
         {tab === 'studio' && <>
@@ -248,8 +412,9 @@ export default function Workspace() {
             {built ? <div className="rule-list">{worker.rules.map(rule => <div key={rule.id} className="rule-row"><Check size={14}/><span>{humanRuleLabel(rule)}</span><span className="rule-inspector-label">Included</span></div>)}</div> : <div className="warning-line">Build the worker in Step 1 to see its checks here.</div>}
           </section>
           <section className="panel"><div className="eyebrow">STEP 3 OF 3</div><h2>Test it, then save and activate</h2><p>Use a passing sample or a deliberately mismatched record. Failed checks are automatically sent to Needs Approval.</p>
-            <div className="subpanel"><div className="eyebrow">EXECUTION PAYLOAD</div><label>Sample record JSON</label><textarea className="field mono" rows={10} value={payloadText} onChange={event => setPayloadText(event.target.value)}/>
-              <div className="button-row"><button className="btn" onClick={runGoodSample}>Load Good Sample</button><button className="btn" onClick={runBadSample}>Load Bad / Mismatched Sample</button><button className="btn primary" onClick={() => runWorker()}><Play size={14}/> Run this record</button></div>
+            <div className="subpanel"><div className="eyebrow">RECORD PREVIEW</div><p>Edit the supplier details and amounts on the card. Use Raw JSON only when you need the underlying record.</p>
+              <DocumentCard payload={cardPayload} onChange={next => setPayloadText(JSON.stringify(next, null, 2))} status={cardStatus} checks={cardChecks} scanning={cardStatus === 'checking'} scanStep={scanStep} blockedMessage={cardBlockedMessage}/>
+              <div className="button-row"><button className="btn" onClick={runGoodSample}>Load Good Sample</button><button className="btn" onClick={runBadSample}>Load Bad / Mismatched Sample</button><button className="btn primary" onClick={() => runWorker()}><Play size={14}/> Run Check</button></div>
               {lastRunStatus && <div className="result-grid"><div><small>Latest result</small><b className={lastRunStatus === 'approved' ? 'success-copy' : 'bad-copy'}>{lastRunStatus === 'approved' ? 'Passed' : 'Needs review'}</b></div><div><small>Waiting for review</small><b>{pendingCount}</b></div></div>}
             </div><div className="button-row"><button className="btn primary" onClick={saveAndActivate}>Save &amp; Activate Worker</button></div>
           </section>
@@ -265,8 +430,25 @@ export default function Workspace() {
         {tab === 'b2b' && <section className="panel"><div className="eyebrow">BILATERAL NEGOTIATION</div><h2>Buyer versus supplier reconciliation</h2><p>Two isolated participant term sets use the strictest shared tolerance. Discrepancies inside tolerance are counter-proposed to a midpoint. Hard discrepancies halt settlement.</p><div className="split-grid">{([['Buyer terms', buyer, setBuyer], ['Supplier terms', supplier, setSupplier]] as const).map(([title, terms, setter]) => <div className="subpanel" key={title}><h3>{title}</h3>{(['orderId', 'quantity', 'unitPrice', 'freightWeight', 'paymentDays', 'currency'] as const).map(key => <label key={key}>{key}<input className="field" value={terms[key]} onChange={event => setter(old => ({ ...old, [key]: ['orderId', 'currency'].includes(key) ? event.target.value : Number(event.target.value) }))}/></label>)}</div>)}</div><button className="btn primary" onClick={runB2B}>Negotiate and settle</button>{b2bResult && <div className="subpanel"><div className="mapping-head"><h3>Settlement outcome</h3><span className={`status ${b2bResult.status === 'halted' ? 'bad' : 'good'}`}>{b2bResult.status}</span></div>{b2bResult.rounds.map((round: any) => <div className="round-row" key={round.round}><b>Round {round.round}</b><p>{round.action}</p><small>{round.differences.join('; ') || 'No differences'}</small></div>)}{b2bResult.receipt && <><p>ECDSA signature integrity: {b2bResult.receiptVerified ? 'verified' : 'failed'}. Signer identity is not established without a trusted key registry.</p><pre>{JSON.stringify(b2bResult.receipt, null, 2)}</pre></>}</div>}</section>}
         {tab === 'exchange' && <section className="panel"><div className="eyebrow">LOCAL BLUEPRINT CATALOGUE</div><h2>Inspect, benchmark, install, import, export</h2><p>These are bundled industry starter blueprints, not user-submitted community ratings. Each benchmark is generated by 100 deterministic synthetic records in this browser.</p><div className="button-row"><input className="field" style={{maxWidth:360}} placeholder="Filter by name or department" value={exchangeQuery} onChange={event => setExchangeQuery(event.target.value)}/><button className="btn" onClick={exportWorker}>Export current .lenvik.json</button><label className="btn file-button">Import blueprint<input type="file" accept=".json,.lenvik.json" onChange={event => importBlueprintFile(event.target.files?.[0])}/></label></div>{exchangeBlueprints().filter(({ blueprint: template }) => `${template.name} ${template.department} ${template.intent}`.toLowerCase().includes(exchangeQuery.toLowerCase())).map(({ blueprint: template }) => <div className="exchange-row" key={template.name}><div><b>{template.name}</b><p>{template.department} | {template.rules.length} deterministic rules</p><small>Rule preview: {template.rules.map(rule => rule.kind).join(', ')}</small>{benchmark[template.id] && <small>100-record benchmark: {benchmark[template.id].approved} approved, {benchmark[template.id].review} review, {benchmark[template.id].rejected} rejected</small>}</div><div className="button-row"><button className="btn" onClick={async () => { const result = await benchmarkBlueprint(template); setBenchmark(old => ({ ...old, [template.id]: result })); }}>Benchmark 100</button><button className="btn primary" onClick={() => installBlueprint(template)}>Install to workspace</button></div></div>)}</section>}
 {tab === 'approvals' && <section className="panel"><div className="eyebrow">HUMAN CONTROL POINT</div><h2>{pendingCount} pending decisions</h2>{approvals.length ? approvals.map(item => <div className="approval-row" key={item.id}><div><div className="mapping-head"><b>{item.title}</b><span className={`status ${item.status === 'review' ? 'warn' : item.status === 'approved' ? 'good' : 'bad'}`}>{item.status}</span></div><small>{item.kind} | {new Date(item.at).toLocaleString()}</small><p>{item.detail}</p>{item.candidates && <div>{(item.candidates as any[]).map((candidate: any) => <div className="candidate" key={candidate.source}><span>{candidate.source} to {candidate.target} | {candidate.score.toFixed(2)}</span><button className="btn primary" onClick={() => confirmSchemaMapping(item, candidate)}>Confirm this mapping</button></div>)}</div>}</div>{item.status === 'review' && item.kind !== 'Schema Ambiguity Review' && <div className="button-row"><button className="btn primary" onClick={() => approve(item, 'approved')}>Approve</button><button className="btn" onClick={() => approve(item, 'rejected')}>Reject</button></div>}</div>) : <p>No review items.</p>}</section>}
-        {tab === 'workers' && <section className="panel"><div className="eyebrow">SAVED WORKERS</div><h2>{workers.length} browser-local workers</h2>{workers.map(item => <div className="exchange-row" key={item.id}><div><b>{item.name}</b><p>{item.department} | {item.rules.length} rules</p></div><div className="button-row"><button className="btn" onClick={() => { setWorker(item); setPayloadText(JSON.stringify(samplePayloadForIntent(item.intent), null, 2)); setBuilt(true); setPrimaryGroup('create'); setTab('studio'); setMessage(`Selected ${item.name} for editing and testing.`); }}>Open worker</button><button className="btn primary" onClick={() => { setWorker(item); setPayloadText(JSON.stringify(samplePayloadForIntent(item.intent), null, 2)); setBuilt(true); setPrimaryGroup('create'); setTab('studio'); setMessage(`Active worker set to ${item.name}.`); }}>Set active</button></div></div>) }<div className="panel-sub"><div className="eyebrow">100 RECORD BENCHMARK</div><button className="btn" disabled={loading} onClick={runBatch}>Run 30-day sample simulation and queue exceptions</button>{simulation.length > 0 && <p>{simulation.filter(item => item.result.status === 'approved').length} approved, {simulation.filter(item => item.result.status === 'review').length} review, {simulation.filter(item => item.result.status === 'rejected').length} rejected.</p>}</div></section>}
-        {tab === 'ledger' && <section className="panel"><div className="eyebrow">VERIFIED PROOF RECEIPTS</div><h2>{ledger.length} audit events</h2><p>Browser-generated hashes identify the recorded data. Hashes alone do not prove external identity or trusted time.</p>{ledger.map(entry => <div className="ledger-row" key={entry.id}><div><b>{entry.worker} | {entry.status}</b><p>{new Date(entry.at).toLocaleString()} | {entry.summary}</p><code>{entry.hash}</code></div></div>)}</section>}
+        {tab === 'workers' && <>
+          <section className="panel morning-panel">
+            <div className="panel-heading"><div><div className="eyebrow">MORNING BATCH DROP</div><h2>Start the day with one clean sweep</h2><p>Drop a file, paste rows from Excel or WhatsApp, or run the five-record sample.</p></div><span className="pill good">BROWSER ONLY</span></div>
+            <button className="btn primary" disabled={loading} onClick={runMorningBatch}>Load Morning Batch (5 Mixed Invoices)</button>
+            <div className={'batch-dropzone' + (batchDragOver ? ' dragging' : '')}
+              onDragOver={event => { event.preventDefault(); setBatchDragOver(true); }}
+              onDragLeave={() => setBatchDragOver(false)}
+              onDrop={event => { event.preventDefault(); setBatchDragOver(false); void handleBatchFile(event.dataTransfer.files?.[0]); }}>
+              <Upload size={26}/><strong>Drop CSV, TXT, JSON, or receipt photo here</strong><span>Or choose a file from this device</span>
+              <label className="btn file-button">Choose file<input type="file" accept=".csv,.txt,.json,.eml,.md,image/*" onChange={event => void handleBatchFile(event.target.files?.[0])}/></label>
+            </div>
+            <label className="batch-paste-label">Paste rows from Excel or WhatsApp<textarea className="field" rows={4} value={batchPaste} onChange={event => setBatchPaste(event.target.value)} placeholder="Paste a CSV table, tab-separated spreadsheet rows, or a single invoice text block."/></label>
+            <div className="button-row"><button className="btn" disabled={loading || !batchPaste.trim()} onClick={() => void processBatchText(batchPaste)}>Check pasted records</button>{loading && <span className="muted">Checking records in this browser...</span>}</div>
+            {batchSummary && <div className="batch-summary" role="status">{batchSummary}</div>}
+            {batchOutcomes.length > 0 && <div className="batch-results" aria-label="Morning batch results">{batchOutcomes.map((item, index) => <div className={item.status === 'approved' ? 'batch-result batch-result-good' : 'batch-result batch-result-review'} key={item.id + '-' + index}><b>{item.status === 'approved' ? '✓' : '!'}</b><span>{item.id}</span><small>{item.status === 'approved' ? 'Auto-approved' : 'Needs Approval'}{item.protectedAmount > 0 ? ' · ' + currencyText(item.protectedAmount, item.currency) + ' protected' : ''}</small></div>)}</div>}
+          </section>
+          <section className="panel"><div className="eyebrow">SAVED WORKERS</div><h2>{workers.length} browser-local workers</h2>{workers.map(item => <div className="exchange-row" key={item.id}><div><b>{item.name}</b><p>{item.department} | {item.rules.length} rules</p></div><div className="button-row"><button className="btn" onClick={() => { setWorker(item); setPayloadText(JSON.stringify(samplePayloadForIntent(item.intent), null, 2)); setBuilt(true); setPrimaryGroup('create'); setTab('studio'); setMessage('Selected ' + item.name + ' for editing and testing.'); }}>Open worker</button><button className="btn primary" onClick={() => { setWorker(item); setPayloadText(JSON.stringify(samplePayloadForIntent(item.intent), null, 2)); setBuilt(true); setPrimaryGroup('create'); setTab('studio'); setMessage('Active worker set to ' + item.name + '.'); }}>Set active</button></div></div>) }<div className="panel-sub"><div className="eyebrow">30-DAY SAMPLE SIMULATION</div><button className="btn" disabled={loading} onClick={runBatch}>Run 30-day sample simulation and queue exceptions</button>{simulation.length > 0 && <p>{simulation.filter(item => item.result.status === 'approved').length} approved, {simulation.filter(item => item.result.status === 'review').length} review, {simulation.filter(item => item.result.status === 'rejected').length} rejected.</p>}</div></section>
+        </>}
+        {tab === 'ledger' && <section className="panel"><div className="eyebrow">VERIFIED PROOF RECEIPTS</div><div className="panel-heading"><div><h2>{ledger.length} audit events</h2><p>Browser-generated hashes help identify changes to recorded data.</p></div><button className="btn primary" onClick={async () => { try { const summary = 'Lenvik Audit Summary\\n' + metrics.recordsProcessed + ' documents checked, ' + metrics.protectedRecords + ' billing errors blocked, ' + protectedLabel + ' protected in ' + (metrics.totalComputeMs / 1000).toFixed(1) + 's total compute.\\n' + metrics.streakDays + '-day active streak. Level ' + rank.level + ': ' + rank.title + '.'; await navigator.clipboard.writeText(summary); setMessage('Savings summary copied. Paste it into your team chat or weekly update.'); } catch { setMessage('Clipboard access is unavailable in this browser.'); } }}>Copy Savings Summary</button></div>{ledger.map(entry => <div className="ledger-row" key={entry.id}><div><b>{entry.worker} | {entry.status}</b><p>{new Date(entry.at).toLocaleString()} | {entry.summary}</p><code>{entry.hash}</code></div></div>)}</section>}
         {tab === 'memory' && <section className="panel"><div className="eyebrow">COMPANY MEMORY</div><h2>Trusted vendors and customers</h2><div className="form-grid"><label>Entity<input className="field" value={entityName} onChange={event => setEntityName(event.target.value)}/></label><label>Trust score<input className="field" type="number" min={0} max={100} value={trustScore} onChange={event => setTrustScore(Number(event.target.value))}/></label></div><div className="button-row"><button className="btn primary" onClick={saveMemory}>Flag and version entity</button></div>{memory.map(item => <div className="exchange-row" key={item.id}><div><b>{item.entity}</b><p>Trust score: {item.trustScore} | Flagged: {String(item.flagged)} | Today spend: {item.dailySpend?.[new Date().toISOString().slice(0, 10)] ?? 0}</p></div><div className="button-row"><span className={`status ${item.flagged ? 'warn' : 'good'}`}>{item.flagged ? 'REVIEW' : 'CLEAR'}</span>{item.flagged && <button className="btn" onClick={async () => { const next = { ...item, flagged: false, updatedAt: Date.now() }; await putRecord('memory', next); await saveSnapshot(`Company Memory risk flag cleared: ${item.entity}`); await loadData(); }}>Clear risk flag</button>}</div></div>)}</section>}
       </main>
     </div>
