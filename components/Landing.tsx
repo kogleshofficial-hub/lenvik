@@ -1,6 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { derivePromptPlan } from "@/lib/engine/prompt-parser";
+import { putRecord } from "@/lib/storage/db";
+
+type BuilderDraft = { id: string; prompt: string; createdAt: number };
 import Link from "next/link";
 import { ArrowRight, Bot, CheckCircle2, Clock3, FileCheck2, GitBranch, Globe2, ShieldCheck, Webhook } from "lucide-react";
 
@@ -35,6 +39,12 @@ const blueprints = [
   }
 ];
 
+const suggestions = [
+  "When a Stripe payment over $500 arrives, check the customer email and post an alert to my Discord channel.",
+  "When an invoice arrives, block duplicate invoice IDs and pause mismatched totals for approval.",
+  "When a support ticket is marked urgent, check its customer and send a notification to Slack."
+];
+
 const comparison = [
   ["Setup method", "Plain English + editable pipeline", "Visual node canvas", "Step-by-step Zap builder"],
   ["Changed API fields", "Confidence-scored field mapping + review", "Error workflows + manual recovery", "Autoreplay + task recovery"],
@@ -45,6 +55,36 @@ const comparison = [
 export default function Landing() {
   const [selected, setSelected] = useState(1);
   const blueprint = blueprints[selected];
+  const [prompt, setPrompt] = useState("");
+  const [builtPrompt, setBuiltPrompt] = useState("");
+  const [promptError, setPromptError] = useState("");
+  const [openingWorkspace, setOpeningWorkspace] = useState(false);
+  const builtPlan = builtPrompt ? derivePromptPlan(builtPrompt) : null;
+
+  const buildPrompt = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt) {
+      setPromptError("Describe one thing you want to happen.");
+      return;
+    }
+    setBuiltPrompt(cleanPrompt);
+    setPromptError("");
+  };
+
+  const openWorkspace = async () => {
+    if (!builtPrompt || openingWorkspace) return;
+    setOpeningWorkspace(true);
+    try {
+      const id = "homepage-" + crypto.randomUUID();
+      const draft: BuilderDraft = { id, prompt: builtPrompt, createdAt: Date.now() };
+      await putRecord("builderDrafts", draft);
+      window.location.assign("/app?draft=" + encodeURIComponent(id));
+    } catch (error) {
+      setPromptError("The prompt could not be saved in this browser. " + (error instanceof Error ? error.message : String(error)));
+      setOpeningWorkspace(false);
+    }
+  };
 
   return (
     <main className="automation-landing">
@@ -61,7 +101,46 @@ export default function Landing() {
       <section className="automation-hero">
         <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION WITHOUT THE NODE SPAGHETTI</div>
         <h1>Describe the automation. <em>Lenvik builds, verifies, and runs it.</em></h1>
-        <p className="automation-lead">Build a clear Trigger &gt; AI & Rules &gt; Real Action workflow without a node canvas. Process files and text, poll APIs while your workspace is open, use optional BYOK AI to classify or extract data, apply deterministic guardrails, and send real Slack, Discord, or custom HTTPS actions after checks pass.</p>
+        <div className="automation-prompt-builder">
+          <div className="prompt-builder-label">DESCRIBE YOUR AUTOMATION</div>
+          <form className="prompt-builder-form" onSubmit={buildPrompt}>
+            <textarea
+              aria-label="Describe your automation"
+              value={prompt}
+              onChange={event => setPrompt(event.target.value)}
+              rows={2}
+              placeholder="Example: When a Stripe payment over $500 arrives, check customer email, and post an alert to my Discord channel..."
+            />
+            <button type="submit">Build Pipeline <ArrowRight size={17}/></button>
+          </form>
+          <div className="prompt-suggestions-label">OR START WITH AN EXAMPLE</div>
+          <div className="prompt-suggestion-chips">
+            {suggestions.map((suggestion, index) => (
+              <button key={suggestion} type="button" onClick={() => { setPrompt(suggestion); setPromptError(""); }}>
+                <span>0{index + 1}</span>{index === 0 ? "Payment alert" : index === 1 ? "Invoice checks" : "Urgent support"}
+              </button>
+            ))}
+          </div>
+          {promptError && <p className="prompt-builder-error" role="alert">{promptError}</p>}
+          {builtPlan && (
+            <section className="hero-generated-pipeline" aria-live="polite">
+              <div className="hero-generated-head">
+                <div><span>LIVE AUTOMATION BLUEPRINT</span><strong>Your request, mapped into three stages</strong></div>
+                <small>LOCAL DRAFT</small>
+              </div>
+              <div className="hero-generated-stages">
+                <article><span>01 / TRIGGER</span><strong>{builtPlan.trigger}</strong></article>
+                <article><span>02 / AI &amp; VERIFICATION RULES</span><strong>{builtPlan.verification}</strong></article>
+                <article><span>03 / OUTBOUND ACTION</span><strong>{builtPlan.action}</strong></article>
+              </div>
+              <button className="hero-generated-cta" type="button" onClick={openWorkspace} disabled={openingWorkspace}>
+                {openingWorkspace ? "Saving your automation..." : "Open & Run This Automation in Workspace"} <ArrowRight size={16}/>
+              </button>
+              <p className="hero-generated-note">Your exact instruction will open in the workspace, ready to test. External actions stay off until you connect and run them.</p>
+            </section>
+          )}
+        </div>
+        <p className="automation-lead">Build a clear Trigger &gt; AI &amp; Rules &gt; Real Action workflow without a node canvas. Process files and text, poll APIs while your workspace is open, use optional BYOK AI to classify or extract data, apply deterministic guardrails, and send real Slack, Discord, or custom HTTPS actions after checks pass.</p>
         <div className="automation-hero-actions">
           <Link href="/app" className="automation-primary">Build an Automation (Free) <ArrowRight size={17}/></Link>
           <a href="#builder" className="automation-secondary">Explore a live blueprint <GitBranch size={16}/></a>

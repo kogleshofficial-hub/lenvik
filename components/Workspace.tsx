@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/lib/engine/llm-adapters";
 import type { Evaluation, WorkerBlueprint } from "@/lib/engine/types";
 import { getRecords, putRecord } from "@/lib/storage/db";
+import { derivePromptPlan, mergePromptRefinement } from "@/lib/engine/prompt-parser";
 
 type TriggerMode = "manual" | "file" | "interval" | "webhook";
 type ActionType = "none" | "slack" | "discord" | "webhook";
@@ -65,6 +66,8 @@ type ApprovalRecord = {
 };
 type Tab = "build" | "automations" | "approvals" | "runs";
 type Blueprint = { title: string; intent: string; trigger: TriggerMode; aiTask: AiTask };
+type BuilderDraft = { id: string; prompt: string; createdAt: number };
+type BuilderChatMessage = { id: string; role: "assistant" | "user"; content: string };
 const blueprints: Blueprint[] = [
   { title: "Lead Webhook -> AI Qualifier -> Discord/Slack Alert", intent: "When a lead arrives, classify the company fit, require a stable lead ID and company name, block duplicate lead IDs, and alert sales when qualified.", trigger: "webhook", aiTask: "Classify" },
   { title: "Order/Invoice Arrival -> Math & Fraud Check -> Approval + Export", intent: "When an invoice arrives, reconcile line items against subtotal and tax, block duplicate invoice IDs, require vendor details, and pause mismatches for review.", trigger: "file", aiTask: "Extract Custom JSON" },
@@ -224,6 +227,11 @@ export default function Workspace() {
   const [webhookTest, setWebhookTest] = useState("");
   const [webhookTestBusy, setWebhookTestBusy] = useState(false);
   const [webhookAutomationId, setWebhookAutomationId] = useState("");
+  const [builderChatInput, setBuilderChatInput] = useState("");
+  const [builderMessages, setBuilderMessages] = useState<BuilderChatMessage[]>([
+    { id: "builder-welcome", role: "assistant", content: "Tell me what to add, remove, or change. I will update the three stages without running an action." }
+  ]);
+  const builderDraftId = useRef<string | null>(null);
   const draftId = useRef("draft-" + newId());
   const runAutomationRef = useRef<(automation: Automation, payload: Record<string, unknown>, source: string) => Promise<void>>(async () => undefined);
 
@@ -260,6 +268,43 @@ export default function Workspace() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  useEffect(() => {
+    const pendingDraftId = new URLSearchParams(window.location.search).get("draft");
+    if (!pendingDraftId) return;
+    let cancelled = false;
+    const loadHomepageDraft = async () => {
+      try {
+        const drafts = await getRecords<BuilderDraft>("builderDrafts");
+        const draft = drafts.find(item => item.id === pendingDraftId);
+        if (!draft || cancelled) return;
+        const plan = derivePromptPlan(draft.prompt);
+        const sampleIndex = plan.triggerMode === "file" ? 1 : plan.triggerMode === "webhook" ? 0 : plan.triggerMode === "interval" ? 3 : 2;
+        setIntent(draft.prompt);
+        setTriggerMode(plan.triggerMode);
+        setActionType(plan.actionType);
+        setActionUrl("");
+        setAiTask(plan.aiTask);
+        setAiEnabled(true);
+        setRequireApproval(true);
+        setSelectedBlueprint(-1);
+        setInputText(defaultInput(sampleIndex));
+        draftId.current = "draft-" + newId();
+        builderDraftId.current = draft.id;
+        setBuilderMessages([
+          { id: "prompt-" + draft.id, role: "user", content: draft.prompt },
+          { id: "loaded-" + draft.id, role: "assistant", content: "I mapped your request into the three stages below. Refine any detail in this chat, then test it in the workspace." }
+        ]);
+        setMessage("Homepage request loaded. Add a destination URL before an external notification can be sent.");
+        setTab("build");
+        window.history.replaceState({}, "", "/app");
+      } catch (error) {
+        if (!cancelled) setMessage("Could not load the homepage request: " + (error instanceof Error ? error.message : String(error)));
+      }
+    };
+    void loadHomepageDraft();
+    return () => { cancelled = true; };
+  }, []);
 
   const saveRun = async (run: RunRecord) => {
     await putRecord("ledger", run);
@@ -421,14 +466,54 @@ export default function Workspace() {
     };
   }, [intent, triggerMode, intervalMinutes, pollUrl, actionType, actionUrl, requireApproval, aiEnabled, aiProvider, aiTask]);
 
+  const promptPlan = derivePromptPlan(intent);
+
   const chooseBlueprint = (index: number) => {
     const item = blueprints[index];
+    builderDraftId.current = null;
     setSelectedBlueprint(index);
     setIntent(item.intent);
     setTriggerMode(item.trigger);
     setAiTask(item.aiTask);
     setInputText(defaultInput(index));
     draftId.current = "draft-" + newId();
+    setBuilderMessages([{ id: "preset-" + newId(), role: "assistant", content: "Preset loaded. Add a change below and I will refine this pipeline." }]);
+  };
+
+  const sendBuilderMessage = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const messageText = builderChatInput.trim();
+    if (!messageText) return;
+    const updatedIntent = mergePromptRefinement(intent, messageText);
+    const plan = derivePromptPlan(updatedIntent);
+    const destinationChanged = plan.actionType !== "none" && plan.actionType !== actionType;
+    setIntent(updatedIntent);
+    setSelectedBlueprint(-1);
+    setTriggerMode(plan.triggerMode);
+    setAiTask(plan.aiTask);
+    if (plan.actionType !== "none") {
+      setActionType(plan.actionType);
+      if (destinationChanged) setActionUrl("");
+    } else if (/\b(remove|disable|no|stop)\b.*\b(action|alert|notification|webhook)\b/i.test(messageText)) {
+      setActionType("none");
+      setActionUrl("");
+    }
+    const stageSummary = "Stage 1: " + plan.trigger + ". Stage 2: " + plan.verification + ". Stage 3: " + plan.action + ".";
+    const safetyNote = destinationChanged
+      ? " I cleared the previous destination URL. Add the new " + plan.actionType + " webhook URL before sending."
+      : " The pipeline is updated. No action runs until you choose Run test.";
+    setBuilderMessages(previous => [
+      ...previous,
+      { id: newId(), role: "user", content: messageText },
+      { id: newId(), role: "assistant", content: stageSummary + safetyNote }
+    ]);
+    setBuilderChatInput("");
+    if (builderDraftId.current) {
+      const updatedDraft: BuilderDraft = { id: builderDraftId.current, prompt: updatedIntent, createdAt: Date.now() };
+      void putRecord("builderDrafts", updatedDraft).catch(error => {
+        setMessage("The chat update is active, but the saved draft could not be refreshed: " + (error instanceof Error ? error.message : String(error)));
+      });
+    }
   };
 
   const saveAutomation = async () => {
@@ -674,6 +759,30 @@ export default function Workspace() {
 
           <label className="field-label" htmlFor="automation-intent">Plain-English instruction</label>
           <textarea id="automation-intent" className="automation-intent-input" value={intent} onChange={event => setIntent(event.target.value)} rows={3} placeholder="When a new lead arrives, check company fit, block duplicates, and notify sales..." />
+          <div className="builder-chat-card">
+            <div className="builder-chat-heading">
+              <div><span>BUILDER CHAT</span><strong>What should change?</strong><p>Send a follow-up instruction to refine the same automation.</p></div>
+              <span className="builder-chat-local">LOCAL</span>
+            </div>
+            <div className="builder-chat-messages" aria-live="polite">
+              {builderMessages.map(item => (
+                <div key={item.id} className={"builder-chat-message " + item.role}>
+                  <span>{item.role === "user" ? "YOU" : "LENVIK"}</span>
+                  <p>{item.content}</p>
+                </div>
+              ))}
+            </div>
+            <form className="builder-chat-form" onSubmit={sendBuilderMessage}>
+              <input
+                aria-label="Refine your automation"
+                value={builderChatInput}
+                onChange={event => setBuilderChatInput(event.target.value)}
+                placeholder="Example: Also block duplicate invoice IDs"
+              />
+              <button type="submit" disabled={!builderChatInput.trim()}><ArrowRight size={15}/> Update pipeline</button>
+            </form>
+            <p className="builder-chat-note">Each message updates the instruction and verification rules in this browser. Sending a message never runs an external action.</p>
+          </div>
           <div className="workspace-two-col">
             <div className="workspace-config-card">
               <div className="config-card-title"><Webhook size={17}/><div><strong>1. Live Trigger</strong><span>How this automation starts</span></div></div>
@@ -716,11 +825,11 @@ export default function Workspace() {
               <label htmlFor="workflow-files"><Upload size={19}/><strong>Drop files here or browse</strong><span>Files are processed in this browser, up to 30 MB each.</span></label>
             </div>
             <div className="pipeline-inline">
-              <div><span>01</span><strong>Trigger</strong><small>{triggerMode === "interval" ? "Active-session API poll" : triggerMode === "webhook" ? "Signed intake URL" : triggerMode === "file" ? "Files and text" : "Manual event"}</small></div>
+              <div><span>01</span><strong>Trigger</strong><small>{promptPlan.trigger}</small></div>
               <ArrowRight size={16}/>
-              <div><span>02</span><strong>AI & rules</strong><small>{aiEnabled ? aiTask + " + deterministic checks" : "Deterministic checks"}</small></div>
+              <div><span>02</span><strong>AI & rules</strong><small>{aiEnabled ? aiTask + " + " + draftAutomation.rules.map(rule => rule.label).join("; ") : draftAutomation.rules.map(rule => rule.label).join("; ")}</small></div>
               <ArrowRight size={16}/>
-              <div><span>03</span><strong>Action</strong><small>{actionType === "none" ? "No destination connected" : "Configured " + actionType + " webhook"}</small></div>
+              <div><span>03</span><strong>Action</strong><small>{actionType === "none" ? "No destination connected" : actionType + ": " + promptPlan.action}</small></div>
             </div>
           </div>
 
