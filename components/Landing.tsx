@@ -61,7 +61,7 @@ export default function Landing() {
       <section className="automation-hero">
         <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION WITHOUT THE NODE SPAGHETTI</div>
         <h1>Describe the automation. <em>Lenvik builds, verifies, and runs it.</em></h1>
-        <p className="automation-lead">Build a clear Trigger -> AI & Rules -> Real Action workflow without a node canvas. Process files and text, poll APIs while your workspace is open, use optional BYOK AI to classify or extract data, apply deterministic guardrails, and send real Slack, Discord, or custom HTTPS actions after checks pass.</p>
+        <p className="automation-lead">Build a clear Trigger &gt; AI & Rules &gt; Real Action workflow without a node canvas. Process files and text, poll APIs while your workspace is open, use optional BYOK AI to classify or extract data, apply deterministic guardrails, and send real Slack, Discord, or custom HTTPS actions after checks pass.</p>
         <div className="automation-hero-actions">
           <Link href="/app" className="automation-primary">Build an Automation (Free) <ArrowRight size={17}/></Link>
           <a href="#builder" className="automation-secondary">Explore a live blueprint <GitBranch size={16}/></a>
