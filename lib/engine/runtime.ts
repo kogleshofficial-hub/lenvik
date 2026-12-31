@@ -1,4 +1,5 @@
-import type { Check, Evaluation, WorkerBlueprint } from './types';\nimport { iso6346CheckDigit, validateHsCode, validateIncoterm } from './freight-validator';
+import type { Check, Evaluation, WorkerBlueprint } from './types';
+import { iso6346CheckDigit, validateHsCode, validateIncoterm } from './freight-validator';
 export function isPlainRecord(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 export function safeNumber(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value); }
 export function evaluate(blueprint: WorkerBlueprint, payload: Record<string, unknown>, seen: string[] = [], flags: string[] = []): Evaluation {
