@@ -47,10 +47,10 @@ const suggestions = [
 ];
 
 const comparison = [
-  ["Setup method", "Plain English + editable pipeline", "Visual node canvas + templates", "Step-by-step builder"],
+  ["Build method", "Type plain words instead of wiring boxes", "Build with connected nodes", "Use a step-by-step builder"],
   ["Broken API handling", "Confidence-gated renamed-field mapping", "Error workflows, retries, and manual recovery", "Autoreplay and recovery tools"],
-  ["Mistake protection", "Built-in deterministic checks + approval gate", "IF / Code nodes + error workflows", "Filters, Paths + Formatter"],
-  ["Starting cost", "$0 browser-local core; device and free-tier limits apply", "€20/mo Starter, billed annually; free self-hosted Community Edition", "From $19.99/mo Professional, billed annually; free plan available"]
+  ["Mistake checks", "Catches math and duplicate mistakes before sending", "Build checks with nodes", "Use filters and paths"],
+  ["Starting cost", "$0 to start in your browser", "Free self-hosted option, paid cloud plans", "Free plan, paid plans available"]
 ];
 
 export default function Landing() {
@@ -101,8 +101,8 @@ export default function Landing() {
       </header>
 
       <section className="automation-hero">
-        <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION WITHOUT THE NODE SPAGHETTI</div>
-        <h1>Describe the automation. <em>Lenvik builds, verifies, and runs it.</em></h1>
+        <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION SERVICE</div>
+        <h1>Describe the automation. <em>Lenvik builds it, checks every step, and runs it.</em></h1>
         <div className="automation-prompt-builder">
           <div className="prompt-builder-label">DESCRIBE YOUR AUTOMATION</div>
           <form className="prompt-builder-form" onSubmit={buildPrompt}>
@@ -111,9 +111,9 @@ export default function Landing() {
               value={prompt}
               onChange={event => setPrompt(event.target.value)}
               rows={2}
-              placeholder="Describe what you want to automate. Lenvik builds the three stages and tests them live."
+              placeholder="Example: Check incoming invoices for math errors and alert my Slack."
             />
-            <button type="submit">Build Pipeline <ArrowRight size={17}/></button>
+            <button type="submit">Build My Automation <ArrowRight size={17}/></button>
           </form>
           <div className="prompt-suggestions-label">OR START WITH AN EXAMPLE</div>
           <div className="prompt-suggestion-chips">
@@ -142,9 +142,9 @@ export default function Landing() {
             </section>
           )}
         </div>
-        <p className="automation-lead">An AI automation platform for plain-English workflows. Process files and text, poll APIs while your workspace is open, map changed fields with confidence checks, and send real Slack, Discord, or custom HTTPS actions after deterministic rules pass. Test email-provider connections in Runs &amp; Connections. Signed inbound webhooks currently validate and receipt events; background webhook execution is not part of the browser-local engine.</p>
+        <p className="automation-lead">Skip the complicated flowcharts. Tell Lenvik what you want in plain words, connect your apps, and let it handle repetitive work while checking for costly mistakes. Browser runs stay on your device. Hosted runs and always-on webhooks require hosted services.</p>
         <div className="automation-hero-actions">
-          <Link href="/app" className="automation-primary">Build an Automation (Free) <ArrowRight size={17}/></Link>
+          <Link href="/app" className="automation-primary">Start Free Now <ArrowRight size={17}/></Link>
           <a href="#builder" className="automation-secondary">Explore a live blueprint <GitBranch size={16}/></a>
         </div>
         <div className="automation-proof-row">
@@ -181,7 +181,7 @@ export default function Landing() {
             <div className="pipeline-stage">
               <div className="pipeline-number">02</div>
               <div className="pipeline-icon brain"><Bot size={20}/></div>
-              <div><small>AI & VERIFICATION BRAIN</small><strong>{blueprint.brain}</strong><p>Optional BYOK model calls, schema mapping, and deterministic guardrails.</p></div>
+              <div><small>AI & VERIFICATION BRAIN</small><strong>{blueprint.brain}</strong><p>Optional Optional AI help, renamed field checks, and automatic safety checks.</p></div>
             </div>
             <div className="pipeline-connector"><i/></div>
             <div className="pipeline-stage">
@@ -203,48 +203,57 @@ export default function Landing() {
 
       <section className="automation-pricing" id="pricing">
         <div className="automation-section-head">
-          <div className="automation-eyebrow">TRANSPARENT PRODUCT ROADMAP</div>
-          <h2>Start local. Pay only when hosted operations exist.</h2>
-          <p>The browser-local product is available now. Hosted and team plans below are roadmap proposals, not purchasable subscriptions.</p>
+          <div className="automation-eyebrow">SIMPLE PRICING</div>
+          <h2>Start free. Add cloud power when you need it.</h2>
+          <p>The free plan runs in your browser. Cloud and team plans are proposed services and are not available to buy yet.</p>
         </div>
         <div className="pricing-grid">
           <article className="pricing-card pricing-current">
-            <span className="pricing-status">AVAILABLE NOW</span>
-            <h3>Local Core</h3>
-            <div className="pricing-amount">$0 <small>Forever</small></div>
-            <p>Run operational checks in your browser without a Lenvik usage bill.</p>
+            <span className="pricing-status">FREE FOREVER</span>
+            <h3>Starter</h3>
+            <div className="pricing-amount">$0 <small>/ month</small></div>
+            <p>Start automating your work today with zero risk and no credit card.</p>
             <ul>
-              <li>Browser-based workflow runs, limited by your device</li>
-              <li>PDF text extraction, image OCR, Excel and CSV processing</li>
-              <li>Bring your own model key, encrypted in browser storage</li>
-              <li>Local audit receipts, approval queue, and workspace backup</li>
-              <li>Signed webhook intake receipts. Not a background workflow runner</li>
+              <li>Build automations in your browser</li>
+              <li>Read PDFs, receipt photos, Excel, and CSV files</li>
+              <li>Automatic math, duplicate, and error checks</li>
+              <li>Connect your own free Gemini, Groq, or OpenAI key</li>
+              <li>Send real alerts to Discord, Slack, and webhooks</li>
+              <li>Download Excel reports anytime</li>
             </ul>
+            <Link href="/app" className="pricing-cta">Start Free Now <ArrowRight size={15}/></Link>
+          </article>
+          <article className="pricing-card pricing-featured">
+            <span className="pricing-status roadmap">MOST POPULAR · WAITLIST</span>
+            <h3>Pro Cloud</h3>
+            <div className="pricing-amount">$7 <small>/ month, proposed</small></div>
+            <p>For work that needs to keep running when your computer is off.</p>
+            <ul>
+              <li>Everything in Starter</li>
+              <li>Runs in the cloud when your computer is off</li>
+              <li>Background webhook handling</li>
+              <li>Email and WhatsApp status alerts</li>
+              <li>90-day cloud history for runs and receipts</li>
+              <li>Priority support</li>
+            </ul>
+            <a href="mailto:hello@lenvik.com?subject=Pro%20Cloud%20waitlist" className="pricing-cta">Join Pro Waitlist <ArrowRight size={15}/></a>
           </article>
           <article className="pricing-card">
-            <span className="pricing-status roadmap">COMING SOON / WAITLIST</span>
-            <h3>Pro Cloud Relay</h3>
-            <div className="pricing-amount">$9 <small>/ month, proposed</small></div>
-            <p>For workflows that need a hosted queue beyond an open browser session.</p>
+            <span className="pricing-status roadmap">TEAM PLAN PROPOSAL</span>
+            <h3>Business Team</h3>
+            <div className="pricing-amount">$49 <small>/ month, proposed</small></div>
+            <p>Made for growing businesses and busy operations teams.</p>
             <ul>
-              <li>Persistent cloud relay queue</li>
-              <li>Expanded outbound connector allowance</li>
-              <li>Extended audit retention</li>
+              <li>Everything in Pro Cloud</li>
+              <li>Shared approval inbox for up to 10 team members</li>
+              <li>Connect accounting and shipping portals</li>
+              <li>Team activity logs and staff permissions</li>
+              <li>One-on-one setup help for custom workflows</li>
             </ul>
-          </article>
-          <article className="pricing-card">
-            <span className="pricing-status roadmap">ROADMAP</span>
-            <h3>Team &amp; Enterprise</h3>
-            <div className="pricing-amount">$29 to $299+ <small>/ month, proposed</small></div>
-            <p>Shared operational controls for teams and larger deployments.</p>
-            <ul>
-              <li>Shared approval queues</li>
-              <li>Background schedulers and ERP sync</li>
-              <li>Role-based access control and service-level options</li>
-            </ul>
+            <a href="mailto:hello@lenvik.com?subject=Business%20Team%20access" className="pricing-cta">Request Team Access <ArrowRight size={15}/></a>
           </article>
         </div>
-        <p className="pricing-footnote">Roadmap prices are indicative only. No subscription checkout, persistent hosted queue, background scheduler, or team workspace is being sold in this release.</p>
+        <p className="pricing-footnote">Pro Cloud and Business Team are proposed prices, not active subscriptions. Always-on cloud runs, WhatsApp delivery, and shared team access need hosted services and are not included in the free browser plan.</p>
       </section>
 
       <section className="automation-compare-section" id="compare">

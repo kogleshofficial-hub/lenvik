@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./rebuild.css";
 import "./automation.css";
 export const metadata: Metadata = {
   title: "Lenvik | AI Automation Platform",

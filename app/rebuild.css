@@ -1,0 +1,35 @@
+:root{color-scheme:dark;--lv-ink:#F3F6F9;--lv-muted:#9CA3AF;--lv-line:#212733;--lv-paper:#0A0D10;--lv-white:#12161D;--lv-green:#10B981;--lv-green-soft:#102b24;--lv-dark:#0A0D10;--lv-dark-card:#12161D;--lv-accent:#10B981}
+html,body{background:#0A0D10;color:#F3F6F9}
+.automation-landing{background:#0A0D10;color:#F3F6F9}
+.automation-nav,.automation-builder-section,.automation-compare-section{background:#0A0D10}
+.automation-principles{color:#F3F6F9}
+.pricing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;max-width:1152px;margin:0 auto;align-items:stretch}
+.pricing-card{display:flex;flex-direction:column;min-width:0;height:100%;padding:28px;background:#12161D;border:1px solid #212733;border-radius:14px;overflow-wrap:anywhere}
+.pricing-card h3{font-size:20px;color:#F3F6F9;margin:18px 0 8px}
+.pricing-card p{color:#9CA3AF;font-size:13px;line-height:1.65;min-height:44px}
+.pricing-card ul{padding-left:18px;margin:12px 0 24px;color:#D4D9E0;font-size:12px;line-height:1.8;flex:1}
+.pricing-card li{padding:4px 0}
+.pricing-amount{color:#F3F6F9;font-size:36px;font-weight:800;letter-spacing:-1.5px}
+.pricing-amount small{font-size:11px;color:#9CA3AF;letter-spacing:0;font-weight:500}
+.pricing-status{align-self:flex-start;border:1px solid #285244;background:#102b24;color:#6ee7b7;padding:6px 9px;border-radius:5px;font-size:9px;font-weight:800;letter-spacing:.8px}
+.pricing-status.roadmap{border-color:#34404c;background:#1a2029;color:#c1c9d4}
+.pricing-featured{border-color:#10B981;box-shadow:0 0 0 1px #10B98122}
+.pricing-cta{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:13px 16px;border-radius:8px;background:#10B981;color:#06140f;text-decoration:none;font-weight:800;font-size:12px}
+.pricing-footnote{max-width:900px;margin:22px auto 0;color:#89939f;font-size:10px;line-height:1.7;text-align:center}
+.automation-section-head p,.automation-lead{color:#9CA3AF}
+.automation-table-wrap{border-color:#212733}
+.automation-compare th{background:#12161D;color:#9CA3AF}
+.automation-compare td{background:#12161D;color:#C7CDD5;border-color:#212733}
+.automation-compare td:first-child{color:#F3F6F9}
+.automation-compare .lenvik-cell{background:#10251f;color:#6ee7b7}
+.workspace-shell{background:#0A0D10;color:#F3F6F9}
+.workspace-topbar{background:#12161D;border-color:#212733}
+.workspace-topbar .automation-brand{color:#F3F6F9}
+.workspace-intro,.workspace-content{color:#F3F6F9}
+.workspace-panel,.workspace-card,.workspace-section,.workspace-modal{background:#12161D;border-color:#212733;color:#F3F6F9}
+.workspace-shell input,.workspace-shell textarea,.workspace-shell select{background:#0A0D10;color:#F3F6F9;border-color:#303846}
+.workspace-shell button{color:inherit}
+.workspace-shell .workspace-primary,.workspace-shell button.primary{background:#10B981;color:#06140f;border-color:#10B981}
+.workspace-shell p,.workspace-shell small,.workspace-shell label{color:#9CA3AF}
+@media(max-width:900px){.pricing-grid{grid-template-columns:1fr;max-width:560px}.pricing-card p{min-height:0}.automation-nav nav{gap:14px}}
+@media(max-width:620px){.automation-nav{padding:0 16px}.automation-nav nav{display:none}.pricing-card{padding:22px}}
