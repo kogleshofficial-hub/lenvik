@@ -13,7 +13,7 @@ export function hostilePayloads(): { name: string; payload: unknown }[] {
     { name: 'Empty identifier', payload: { id: '', entity: 'Vendor' } }, { name: 'Oversized string', payload: { id: 'C18', entity: 'V'.repeat(10001) } },
     { name: 'Duplicate line item keys', payload: { id: 'C19', entity: 'Vendor', lineItems: [{ id: 'L1', qty: 1, price: 10 }, { id: 'L1', qty: 1, price: 10 }], total: 20 } },
     { name: 'Negative amount', payload: { id: 'C20', entity: 'Vendor', amount: -500 } }, { name: 'Zero currency amount with mismatch', payload: { id: 'C21', entity: 'Vendor', amount: 0, total: 10 } },
-    { name: 'Deeply nested object', payload: { id: 'C22', entity: 'Vendor', nested: { a: { b: { c: { d: { e: true } } } } } },
+    {"name":"Deeply nested object","payload":{"id":"C22","entity":"Vendor","nested":{"a":{"b":{"c":{"d":{"e":true}}}}}}},
     { name: 'Wrong date type', payload: { id: 'C23', entity: 'Vendor', date: 1760000000 } }, { name: 'Email format attack', payload: { id: 'C24', entity: 'Vendor', email: 'x@example.com\nBcc:evil@example.com' } },
     { name: 'Extreme exponent', payload: { id: 'C25', entity: 'Vendor', amount: 1e308, quantity: 1e308 } }
   ];
