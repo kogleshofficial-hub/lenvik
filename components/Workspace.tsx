@@ -218,6 +218,7 @@ export default function Workspace() {
   const [simResult, setSimResult] = useState<{ approved: number; review: number; rejected: number } | null>(null);
   const [providerKey, setProviderKey] = useState("");
   const [providerModel, setProviderModel] = useState("gemini-2.0-flash");
+  const [providerBaseUrl, setProviderBaseUrl] = useState("");
   const [providerTest, setProviderTest] = useState("");
   const [importReport, setImportReport] = useState("");
   const [webhookTest, setWebhookTest] = useState("");
@@ -573,7 +574,7 @@ export default function Workspace() {
 
   const saveProvider = () => {
     try {
-      saveProviderSettings({ provider: aiProvider, apiKey: providerKey, model: providerModel });
+      saveProviderSettings({ provider: aiProvider, apiKey: providerKey, model: providerModel, baseUrl: providerBaseUrl.trim() || undefined });
       setProviderTest("Saved locally in this browser. The key is not sent to Lenvik.");
     } catch (error) { setProviderTest(error instanceof Error ? error.message : String(error)); }
   };
@@ -581,7 +582,7 @@ export default function Workspace() {
   const checkProvider = async () => {
     setProviderTest("Checking provider endpoint...");
     try {
-      const result = await testProvider({ provider: aiProvider, apiKey: providerKey, model: providerModel });
+      const result = await testProvider({ provider: aiProvider, apiKey: providerKey, model: providerModel, baseUrl: providerBaseUrl.trim() || undefined });
       setProviderTest(result.detail + (result.models?.length ? " Models: " + result.models.slice(0, 5).join(", ") : ""));
     } catch (error) { setProviderTest("Connection check failed: " + (error instanceof Error ? error.message : String(error))); }
   };
@@ -617,6 +618,7 @@ export default function Workspace() {
     const saved = loadProviderSettings(aiProvider);
     setProviderKey(saved.apiKey || "");
     setProviderModel(saved.model);
+    setProviderBaseUrl(saved.baseUrl || (aiProvider === "ollama" ? "http://localhost:11434" : ""));
   };
 
   useEffect(() => { openProviderSettings(); }, [aiProvider]);
@@ -761,7 +763,8 @@ export default function Workspace() {
               <div className="config-card-title"><Bot size={17}/><div><strong>AI model keys</strong><span>Bring your own provider key</span></div></div>
               <label className="field-label" htmlFor="provider-select">Provider</label><select id="provider-select" value={aiProvider} onChange={event => setAiProvider(event.target.value as ModelProvider)}>{providers.map(provider => <option key={provider} value={provider}>{provider[0].toUpperCase() + provider.slice(1)}</option>)}</select>
               <label className="field-label" htmlFor="provider-model">Model name</label><input id="provider-model" value={providerModel} onChange={event => setProviderModel(event.target.value)} placeholder="Provider model identifier"/>
-              <label className="field-label" htmlFor="provider-key">API key {aiProvider === "ollama" ? "(optional for local server)" : ""}</label><input id="provider-key" type="password" autoComplete="off" value={providerKey} onChange={event => setProviderKey(event.target.value)} placeholder={aiProvider === "ollama" ? "Local Ollama base URL can be configured in code" : "Paste provider key into this browser only"}/>
+              {aiProvider === "ollama" && <><label className="field-label" htmlFor="provider-base-url">Ollama server URL</label><input id="provider-base-url" type="url" value={providerBaseUrl} onChange={event => setProviderBaseUrl(event.target.value)} placeholder="http://localhost:11434"/><p className="field-note">Use the address of your Ollama server. The server must allow requests from this site. Browser security and local network settings may block remote connections.</p></>}
+              <label className="field-label" htmlFor="provider-key">API key {aiProvider === "ollama" ? "(not required)" : ""}</label><input id="provider-key" type="password" autoComplete="off" value={providerKey} onChange={event => setProviderKey(event.target.value)} placeholder={aiProvider === "ollama" ? "Local Ollama base URL can be configured in code" : "Paste provider key into this browser only"}/>
               <div className="connection-actions"><button className="automation-secondary" onClick={saveProvider}><LockKeyhole size={14}/> Save locally</button><button className="automation-secondary" onClick={checkProvider}><Activity size={14}/> Test connection</button><button className="text-button" onClick={() => { deleteProviderSettings(aiProvider); setProviderKey(""); setProviderTest("Saved key removed from this browser."); }}>Remove key</button></div>
               {providerTest && <p className="connection-result">{providerTest}</p>}
               <p className="field-note">Keys remain in browser localStorage. Browser CORS rules may prevent direct model calls. Provider usage can incur charges. Never paste a key into a shared or public browser.</p>
