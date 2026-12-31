@@ -1,2 +1,2 @@
-import DocumentAuditWorkspace from '@/components/document-audit-workspace';
-export default function AppPage() { return <DocumentAuditWorkspace />; }
+import Workspace from "@/components/Workspace";
+export default function AppPage() { return <Workspace />; }
