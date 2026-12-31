@@ -64,14 +64,28 @@ export default function Workspace() {
     const [w, l, a, m, s] = await Promise.all([getRecords<WorkerBlueprint>('workers'), getRecords<LedgerEntry>('ledger'), getRecords<ApprovalItem>('approvals'), getRecords<EntityMemory>('memory'), getRecords<any>('snapshots')]);
     setWorkers(w); setLedger(l.sort((x, y) => y.at - x.at)); setApprovals(a); setMemory(m); setSnapshots(s.sort((x, y) => y.at - x.at));
   };
-  useEffect(() => { loadData().catch(error => setMessage(`Local storage initialization failed: ${formatError(error)}`)); }, []);
+  useEffect(() => {
+    const handoff = sessionStorage.getItem('lenvik:handoff');
+    if (handoff) {
+      sessionStorage.removeItem('lenvik:handoff');
+      try {
+        const parsed = JSON.parse(handoff) as { intent: string; payload: Record<string, unknown> };
+        const next = compileIntent(parsed.intent);
+        setWorker(next);
+        setPayloadText(JSON.stringify(parsed.payload, null, 2));
+        putRecord('workers', next).then(() => saveSnapshot('Imported from homepage live sandbox', 'Intent and sample payload handed off from /')).then(loadData).then(() => setMessage('Homepage worker installed and selected in this workspace.')).catch(error => setMessage(`Workspace handoff failed: ${formatError(error)}`));
+      } catch (error) { setMessage(`Homepage handoff could not be read: ${formatError(error)}`); }
+    } else {
+      loadData().catch(error => setMessage(`Local storage initialization failed: ${formatError(error)}`));
+    }
+  }, []);
   const flagged = useMemo(() => memory.filter(item => item.flagged).map(item => item.entity), [memory]);
   const saveSnapshot = async (reason: string, diff = reason) => { const snapshot = await captureSnapshot(reason, diff); setSnapshots(old => [snapshot, ...old]); return snapshot; };
   const saveCurrentWorker = async (next = worker, reason = 'Worker rules saved') => {
     const previous = workers.find(item => item.id === next.id); const oldRules = previous?.rules ?? []; const diff = JSON.stringify(oldRules) === JSON.stringify(next.rules) ? 'Schema or worker metadata updated' : `Rules changed: ${oldRules.map(rule => rule.label).join(', ') || 'none'} -> ${next.rules.map(rule => rule.label).join(', ')}`;
     await putRecord('workers', next); await saveSnapshot(`${reason}: ${next.name}`, diff); setWorker(next); setWorkers(old => [next, ...old.filter(item => item.id !== next.id)]); setMessage('Worker version saved and an immutable workspace snapshot recorded.');
   };
-  const compile = () => { const next = compileIntent(worker.intent); setWorker(next); setMessage('Intent compiled into deterministic rules. Review the generated rules before saving.'); };
+  const compile = async () => { const next = compileIntent(worker.intent); await saveCurrentWorker(next, 'Intent compiled and installed'); setMessage('Intent compiled, saved to IndexedDB, and selected as the active worker.'); };
   const runWorker = async (incoming?: Record<string, unknown>) => {
     try {
       const payload = incoming ?? JSON.parse(payloadText);
@@ -114,7 +128,34 @@ export default function Workspace() {
   const confirmSchemaMapping = async (item: ApprovalItem, candidate: any) => {
     const target = String(candidate.target); const source = String(candidate.source); const schema = (worker.schema ?? defaultSchema).map(spec => spec.field === target ? { ...spec, aliases: [...new Set([...(spec.aliases ?? []), source])] } : spec); const nextWorker = { ...worker, schema }; await putRecord('workers', nextWorker); await saveSnapshot(`Schema mapping confirmed: ${source} to ${target}`, `Human-confirmed mapping ${source} -> ${target}`); setWorker(nextWorker); setWorkers(old => [nextWorker, ...old.filter(entry => entry.id !== nextWorker.id)]); const updated = { ...item, status: 'approved' as const, detail: `Human confirmed ${source} maps to ${target}.` }; await putRecord('approvals', updated); setApprovals(old => old.map(entry => entry.id === item.id ? updated : entry)); setMessage(`Schema mapping ${source} to ${target} saved as a new version.`);
   };
-  const approve = async (item: ApprovalItem, status: 'approved' | 'rejected') => { const next = { ...item, status }; await putRecord('approvals', next); setApprovals(old => old.map(value => value.id === item.id ? next : value)); setMessage(`Human decision recorded: ${status}.`); };
+  const approve = async (item: ApprovalItem, status: 'approved' | 'rejected') => {
+    const next = { ...item, status };
+    await putRecord('approvals', next);
+    setApprovals(old => old.map(value => value.id === item.id ? next : value));
+    const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {};
+    const entity = typeof payload.entity === 'string' ? payload.entity.trim() : '';
+    if (entity) {
+      const existing = memory.find(value => value.entity.toLowerCase() === entity.toLowerCase());
+      const day = new Date().toISOString().slice(0, 10);
+      const amount = typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? payload.amount : 0;
+      const updated: EntityMemory = {
+        id: existing?.id ?? entity.toLowerCase(),
+        entity,
+        flagged: status === 'rejected',
+        trustScore: Math.max(0, Math.min(100, (existing?.trustScore ?? 70) + (status === 'approved' ? 2 : -10))),
+        updatedAt: Date.now(),
+        dailySpend: { ...(existing?.dailySpend ?? {}), ...(status === 'approved' && amount > 0 ? { [day]: (existing?.dailySpend?.[day] ?? 0) + amount } : {}) }
+      };
+      await putRecord('memory', updated);
+      setMemory(old => [updated, ...old.filter(value => value.id !== updated.id)]);
+    }
+    const receiptHash = await digest({ approvalId: item.id, status, payload, at: Date.now() });
+    const receipt: LedgerEntry = { id: crypto.randomUUID(), at: Date.now(), worker: worker.name, workerId: worker.id, status: `approval-${status}`, summary: `Human decision for ${item.title}`, hash: receiptHash, inputHash: await digest(payload), payload };
+    await putRecord('ledger', receipt);
+    setLedger(old => [receipt, ...old]);
+    await saveSnapshot(`Approval ${status}: ${item.title}`, `Entity trust and spend state updated after human decision: ${status}`);
+    setMessage(`Decision recorded: ${status}. Company Memory, audit ledger, and snapshot updated.`);
+  };
   const restore = async (id: string) => { try { await restoreSnapshot(id); await loadData(); setMessage('Snapshot restored atomically. The rollback is recorded in the audit ledger.'); } catch (error) { setMessage(`Rollback refused: ${formatError(error)}`); } };
   const exportWorkspace = () => { const blob = new Blob([JSON.stringify({ format: 'lenvik-workspace.v1', exportedAt: new Date().toISOString(), workers, ledger, approvals, memory, snapshots }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'lenvik-workspace.json'; a.click(); URL.revokeObjectURL(url); };
   const importBlueprintFile = async (file?: File) => { if (!file) return; try { const imported = await importSignedBlueprint(await file.text()); const next = { ...imported, id: crypto.randomUUID() }; await saveCurrentWorker(next, 'Imported integrity-checked blueprint'); setMessage('Blueprint hash verified and worker installed. Hash integrity does not establish publisher identity.'); } catch (error) { setMessage(`Blueprint import refused: ${formatError(error)}`); } };
@@ -131,7 +172,22 @@ export default function Workspace() {
     try { const response = await fetch('/api/ingest/demo-worker', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lenvik-timestamp': timestamp, 'x-lenvik-nonce': nonce, 'x-lenvik-signature': `sha256=${signature}` }, body }); const responseText = await response.text(); setWebhookResult(`HTTP ${response.status}\n${responseText}`); } catch (error) { setWebhookResult(formatError(error)); }
   };
   const runB2B = async () => { const result = await reconcileBilateral(buyer, supplier, { quantityTolerance: 2, priceTolerance: 0.5, weightTolerance: 10, paymentDayTolerance: 5 }, { quantityTolerance: 2, priceTolerance: 0.5, weightTolerance: 10, paymentDayTolerance: 5 }); const receiptVerified = result.receipt ? await verifyBilateralReceipt(result.receipt) : false; setB2bResult({ ...result, receiptVerified }); setMessage(result.status === 'halted' ? `Bilateral settlement halted: ${result.reason}` : 'Bilateral reconciliation completed. Both cryptographic signatures verified locally. Signer identity requires trusted public keys.'); };
-  const openFixture = (value: string) => setLegacyRaw(value);
+  const openFixture = (value: string) => { setLegacyRaw(value); setMessage('Legacy fixture loaded into the migration editor.'); };
+  const runBatch = async () => {
+    setLoading(true);
+    try {
+      const rows = makeSimulation(worker);
+      setSimulation(rows);
+      const failed = rows.filter(row => row.result.status !== 'approved');
+      for (const row of failed) {
+        const approval: ApprovalItem = { id: crypto.randomUUID(), at: Date.now(), kind: 'Batch Simulation Review', title: `${worker.name}: record ${row.row}`, status: 'review', detail: row.result.reasons.join('; ') || 'Record requires review.', payload: row.payload };
+        await putRecord('approvals', approval);
+      }
+      if (failed.length) await loadData();
+      setMessage(`100 records processed. ${rows.length - failed.length} passed and ${failed.length} were routed to Approval Queue.`);
+    } catch (error) { setMessage(`Batch simulation failed: ${formatError(error)}`); }
+    finally { setLoading(false); }
+  };
 
   return <div className="app-shell">
     <header className="topbar"><Link className="brand" href="/">lenvik<span>.</span></Link><div className="topbar-right"><span className="live-dot">LOCAL ENGINE</span><button className="btn" onClick={exportWorkspace}><Download size={14}/> Export workspace</button></div></header>
@@ -154,7 +210,7 @@ export default function Workspace() {
         {tab === 'b2b' && <section className="panel"><div className="eyebrow">BILATERAL NEGOTIATION</div><h2>Buyer versus supplier reconciliation</h2><p>Two isolated participant term sets use the strictest shared tolerance. Discrepancies inside tolerance are counter-proposed to a midpoint. Hard discrepancies halt settlement.</p><div className="split-grid">{([['Buyer terms', buyer, setBuyer], ['Supplier terms', supplier, setSupplier]] as const).map(([title, terms, setter]) => <div className="subpanel" key={title}><h3>{title}</h3>{(['orderId', 'quantity', 'unitPrice', 'freightWeight', 'paymentDays', 'currency'] as const).map(key => <label key={key}>{key}<input className="field" value={terms[key]} onChange={event => setter(old => ({ ...old, [key]: ['orderId', 'currency'].includes(key) ? event.target.value : Number(event.target.value) }))}/></label>)}</div>)}</div><button className="btn primary" onClick={runB2B}>Negotiate and settle</button>{b2bResult && <div className="subpanel"><div className="mapping-head"><h3>Settlement outcome</h3><span className={`status ${b2bResult.status === 'halted' ? 'bad' : 'good'}`}>{b2bResult.status}</span></div>{b2bResult.rounds.map((round: any) => <div className="round-row" key={round.round}><b>Round {round.round}</b><p>{round.action}</p><small>{round.differences.join('; ') || 'No differences'}</small></div>)}{b2bResult.receipt && <><p>ECDSA signature integrity: {b2bResult.receiptVerified ? 'verified' : 'failed'}. Signer identity is not established without a trusted key registry.</p><pre>{JSON.stringify(b2bResult.receipt, null, 2)}</pre></>}</div>}</section>}
         {tab === 'exchange' && <section className="panel"><div className="eyebrow">LOCAL BLUEPRINT CATALOGUE</div><h2>Inspect, benchmark, install, import, export</h2><p>These are bundled industry starter blueprints, not user-submitted community ratings. Each benchmark is generated by 100 deterministic synthetic records in this browser.</p><div className="button-row"><input className="field" style={{maxWidth:360}} placeholder="Filter by name or department" value={exchangeQuery} onChange={event => setExchangeQuery(event.target.value)}/><button className="btn" onClick={exportWorker}>Export current .lenvik.json</button><label className="btn file-button">Import blueprint<input type="file" accept=".json,.lenvik.json" onChange={event => importBlueprintFile(event.target.files?.[0])}/></label></div>{exchangeBlueprints().filter(({ blueprint: template }) => `${template.name} ${template.department} ${template.intent}`.toLowerCase().includes(exchangeQuery.toLowerCase())).map(({ blueprint: template }) => <div className="exchange-row" key={template.name}><div><b>{template.name}</b><p>{template.department} | {template.rules.length} deterministic rules</p><small>Rule preview: {template.rules.map(rule => rule.kind).join(', ')}</small>{benchmark[template.id] && <small>100-record benchmark: {benchmark[template.id].approved} approved, {benchmark[template.id].review} review, {benchmark[template.id].rejected} rejected</small>}</div><div className="button-row"><button className="btn" onClick={async () => { const result = await benchmarkBlueprint(template); setBenchmark(old => ({ ...old, [template.id]: result })); }}>Benchmark 100</button><button className="btn primary" onClick={() => installBlueprint(template)}>Install to workspace</button></div></div>)}</section>}
 {tab === 'approvals' && <section className="panel"><div className="eyebrow">HUMAN CONTROL POINT</div><h2>{pendingCount} pending decisions</h2>{approvals.length ? approvals.map(item => <div className="approval-row" key={item.id}><div><div className="mapping-head"><b>{item.title}</b><span className={`status ${item.status === 'review' ? 'warn' : item.status === 'approved' ? 'good' : 'bad'}`}>{item.status}</span></div><small>{item.kind} | {new Date(item.at).toLocaleString()}</small><p>{item.detail}</p>{item.candidates && <div>{(item.candidates as any[]).map((candidate: any) => <div className="candidate" key={candidate.source}><span>{candidate.source} to {candidate.target} | {candidate.score.toFixed(2)}</span><button className="btn primary" onClick={() => confirmSchemaMapping(item, candidate)}>Confirm this mapping</button></div>)}</div>}</div>{item.status === 'review' && item.kind !== 'Schema Ambiguity Review' && <div className="button-row"><button className="btn primary" onClick={() => approve(item, 'approved')}>Approve</button><button className="btn" onClick={() => approve(item, 'rejected')}>Reject</button></div>}</div>) : <p>No review items.</p>}</section>}
-        {tab === 'workers' && <section className="panel"><div className="eyebrow">SAVED WORKERS</div><h2>{workers.length} browser-local workers</h2>{workers.map(item => <div className="exchange-row" key={item.id}><div><b>{item.name}</b><p>{item.department} | {item.rules.length} rules</p></div><button className="btn" onClick={() => { setWorker(item); setTab('studio'); }}>Open worker</button></div>)}<div className="panel-sub"><div className="eyebrow">100 RECORD BENCHMARK</div><button className="btn" onClick={() => setSimulation(makeSimulation(worker))}>Run synthetic 100-record batch</button>{simulation.length > 0 && <p>{simulation.filter(item => item.result.status === 'approved').length} approved, {simulation.filter(item => item.result.status === 'review').length} review, {simulation.filter(item => item.result.status === 'rejected').length} rejected.</p>}</div></section>}
+        {tab === 'workers' && <section className="panel"><div className="eyebrow">SAVED WORKERS</div><h2>{workers.length} browser-local workers</h2>{workers.map(item => <div className="exchange-row" key={item.id}><div><b>{item.name}</b><p>{item.department} | {item.rules.length} rules</p></div><div className="button-row"><button className="btn" onClick={() => { setWorker(item); setPayloadText(JSON.stringify(templates.find(template => template.department === item.department)?.payload ?? starter.payload, null, 2)); setTab('studio'); setMessage(`Selected ${item.name} for editing and testing.`); }}>Open worker</button><button className="btn primary" onClick={() => { setWorker(item); setTab('studio'); setMessage(`Active worker set to ${item.name}.`); }}>Set active</button></div></div>) }<div className="panel-sub"><div className="eyebrow">100 RECORD BENCHMARK</div><button className="btn" disabled={loading} onClick={runBatch}>Run 100-record batch and queue exceptions</button>{simulation.length > 0 && <p>{simulation.filter(item => item.result.status === 'approved').length} approved, {simulation.filter(item => item.result.status === 'review').length} review, {simulation.filter(item => item.result.status === 'rejected').length} rejected.</p>}</div></section>}
         {tab === 'ledger' && <section className="panel"><div className="eyebrow">SHA-256 CONTENT RECEIPTS</div><h2>{ledger.length} audit events</h2><p>Browser-generated hashes identify the recorded data. Hashes alone do not prove external identity or trusted time.</p>{ledger.map(entry => <div className="ledger-row" key={entry.id}><div><b>{entry.worker} | {entry.status}</b><p>{new Date(entry.at).toLocaleString()} | {entry.summary}</p><code>{entry.hash}</code></div></div>)}</section>}
         {tab === 'memory' && <section className="panel"><div className="eyebrow">COMPANY MEMORY</div><h2>Entity risk register</h2><div className="form-grid"><label>Entity<input className="field" value={entityName} onChange={event => setEntityName(event.target.value)}/></label><label>Trust score<input className="field" type="number" min={0} max={100} value={trustScore} onChange={event => setTrustScore(Number(event.target.value))}/></label></div><div className="button-row"><button className="btn primary" onClick={saveMemory}>Flag and version entity</button></div>{memory.map(item => <div className="exchange-row" key={item.id}><div><b>{item.entity}</b><p>Trust score: {item.trustScore} | Flagged: {String(item.flagged)} | Today spend: {item.dailySpend?.[new Date().toISOString().slice(0, 10)] ?? 0}</p></div><div className="button-row"><span className={`status ${item.flagged ? 'warn' : 'good'}`}>{item.flagged ? 'REVIEW' : 'CLEAR'}</span>{item.flagged && <button className="btn" onClick={async () => { const next = { ...item, flagged: false, updatedAt: Date.now() }; await putRecord('memory', next); await saveSnapshot(`Company Memory risk flag cleared: ${item.entity}`); await loadData(); }}>Clear risk flag</button>}</div></div>)}</section>}
       </main>
