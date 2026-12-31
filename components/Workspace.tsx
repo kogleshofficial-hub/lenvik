@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import Link from "next/link";
+import ThemeToggle from "@/components/ThemeToggle";
 import * as XLSX from "xlsx";
 import {
   Activity, ArrowRight, Bot, Check, CheckCircle2, ChevronRight, Clock3, Copy, Download,
@@ -843,7 +844,7 @@ export default function Workspace() {
       <header className="workspace-topbar">
         <Link href="/" className="automation-brand">lenvik<span>.</span></Link>
         <div className="workspace-topbar-status"><span className="live-dot"/> Local workspace <span className="local-label">Runs saved on this device</span></div>
-        <Link href="/documents" className="workspace-docs-link">Document audit <ArrowRight size={14}/></Link>
+        <div className="workspace-topbar-actions"><ThemeToggle/><Link href="/documents" className="workspace-docs-link">Document audit <ArrowRight size={14}/></Link></div>
       </header>
 
       <section className="workspace-intro">
@@ -857,8 +858,8 @@ export default function Workspace() {
       </section>
 
       <nav className="workspace-tabs" aria-label="Workspace tabs">
-        <button className={tab === "build" ? "selected" : ""} onClick={() => setTab("build")}><Plus size={16}/> Build Automation</button>
-        <button className={tab === "automations" ? "selected" : ""} onClick={() => setTab("automations")}><GitBranch size={16}/> My Automations <span>{automations.length}</span></button>
+        <button className={tab === "build" ? "selected" : ""} onClick={() => setTab("build")}><Plus size={16}/> Automation Studio</button>
+        <button className={tab === "automations" ? "selected" : ""} onClick={() => setTab("automations")}><GitBranch size={16}/> My Automations &amp; History <span>{automations.length}</span></button>
         <button className={tab === "approvals" ? "selected" : ""} onClick={() => setTab("approvals")}><ShieldCheck size={16}/> Needs Approval <span className="approval-counter">{approvals.length}</span></button>
         <button className={tab === "runs" ? "selected" : ""} onClick={() => setTab("runs")}><Activity size={16}/> Runs & Connections</button>
       </nav>

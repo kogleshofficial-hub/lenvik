@@ -6,6 +6,7 @@ import { putRecord } from "@/lib/storage/db";
 
 type BuilderDraft = { id: string; prompt: string; createdAt: number };
 import Link from "next/link";
+import ThemeToggle from "@/components/ThemeToggle";
 import { ArrowRight, Bot, CheckCircle2, Clock3, FileCheck2, GitBranch, Globe2, ShieldCheck, Webhook } from "lucide-react";
 
 const blueprints = [
@@ -97,6 +98,7 @@ export default function Landing() {
           <a href="#compare">Compare</a>
           <Link href="/documents">Document audit</Link>
         </nav>
+        <ThemeToggle />
         <Link href="/app" className="automation-nav-cta">Open workspace <ArrowRight size={15}/></Link>
       </header>
 

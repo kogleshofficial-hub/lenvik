@@ -33,3 +33,23 @@ html,body{background:#0A0D10;color:#F3F6F9}
 .workspace-shell p,.workspace-shell small,.workspace-shell label{color:#9CA3AF}
 @media(max-width:900px){.pricing-grid{grid-template-columns:1fr;max-width:560px}.pricing-card p{min-height:0}.automation-nav nav{gap:14px}}
 @media(max-width:620px){.automation-nav{padding:0 16px}.automation-nav nav{display:none}.pricing-card{padding:22px}}
+
+[data-theme="light"]{color-scheme:light}
+[data-theme="light"] html,[data-theme="light"] body{background:#f7f8fa;color:#101318}
+[data-theme="light"] .automation-landing{background:#f7f8fa;color:#101318}
+[data-theme="light"] .automation-nav,[data-theme="light"] .automation-builder-section,[data-theme="light"] .automation-compare-section{background:#fff}
+[data-theme="light"] .automation-brand,[data-theme="light"] .automation-hero h1,[data-theme="light"] .automation-section-head h2,[data-theme="light"] .automation-final-cta h2{color:#101318}
+[data-theme="light"] .automation-lead,[data-theme="light"] .automation-section-head p,[data-theme="light"] .automation-principles p{color:#596273}
+[data-theme="light"] .automation-blueprint-list button,[data-theme="light"] .automation-pipeline,[data-theme="light"] .pipeline-stage,[data-theme="light"] .pricing-card{background:#fff;color:#101318;border-color:#d9dee7}
+[data-theme="light"] .pipeline-stage strong,[data-theme="light"] .pricing-card h3{color:#101318}
+[data-theme="light"] .pipeline-stage p,[data-theme="light"] .pricing-card p,[data-theme="light"] .pricing-card ul{color:#596273}
+[data-theme="light"] .automation-compare th,[data-theme="light"] .automation-compare td{background:#fff;color:#344054;border-color:#e4e7ec}
+[data-theme="light"] .workspace-shell{background:#f7f8fa;color:#101318}
+[data-theme="light"] .workspace-topbar{background:#fff;border-color:#e4e7ec}
+[data-theme="light"] .workspace-topbar .automation-brand{color:#101318}
+[data-theme="light"] .workspace-config-card,[data-theme="light"] .workspace-panel,[data-theme="light"] .workspace-card,[data-theme="light"] .workspace-section,[data-theme="light"] .workspace-modal{background:#fff;color:#101318;border-color:#e4e7ec}
+[data-theme="light"] .workspace-shell input,[data-theme="light"] .workspace-shell textarea,[data-theme="light"] .workspace-shell select{background:#fff;color:#101318;border-color:#d0d5dd}
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 11px;border:1px solid #303846;border-radius:8px;background:#12161D;color:#F3F6F9;font-size:11px;font-weight:700;cursor:pointer}
+[data-theme="light"] .theme-toggle{background:#fff;color:#101318;border-color:#d0d5dd}
+.workspace-topbar-actions{display:flex;align-items:center;gap:15px}
+@media(max-width:620px){.workspace-topbar-actions{gap:8px}.theme-toggle span{display:none}}
