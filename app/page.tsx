@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, Database, ShieldCheck, Workflow } from "lucide-react";
+import { ArrowRight, Check, ShieldCheck } from "lucide-react";
 import DocumentCard from "@/components/document-card";
 import { compileIntent } from "@/lib/engine/compiler";
 import { evaluate } from "@/lib/engine/runtime";
