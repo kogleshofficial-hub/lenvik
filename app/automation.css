@@ -302,7 +302,7 @@
 .prompt-builder-form { display:grid; grid-template-columns:minmax(0,1fr) 190px; gap:8px; padding:8px; border:1px solid rgba(255,255,255,.16); border-radius:13px; background:#172326; box-shadow:0 18px 45px rgba(0,0,0,.2); }
 .prompt-builder-form textarea { min-width:0; min-height:58px; padding:12px 13px; resize:vertical; border:0; outline:0; background:transparent; color:#f3faf6; font:13px/1.55 Arial,Helvetica,sans-serif; }
 .prompt-builder-form textarea::placeholder { color:#7e9189; }
-.prompt-builder-form button { display:flex; align-items:center; justify-content:center; gap:9px; align-self:stretch; border:0; border-radius:9px; background:#f1f5f2; color:#14201b; padding:12px 15px; font-size:12px; font-weight:800; transition:transform .18s,background .18s; }
+.prompt-builder-form button { display:flex; align-items:center; justify-content:center; gap:9px; align-self:stretch; border:1px solid rgba(255,255,255,.14); border-radius:9px; background:#0b1214; color:#f1f5f2; padding:12px 15px; font-size:12px; font-weight:800; transition:transform .18s,background .18s,border-color .18s; }
 .prompt-builder-form button:hover,.hero-generated-cta:hover { transform:translateY(-1px); background:#fff; }
 .prompt-suggestions-label { margin-top:14px; }
 .prompt-suggestion-chips { display:flex; flex-wrap:wrap; gap:7px; }
