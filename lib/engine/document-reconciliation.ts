@@ -315,7 +315,7 @@ export async function auditIncoming(drafts: AuditDocument[], history: AuditDocum
     if (!existing || item.processedAt < existing.processedAt) historicalFingerprints.set(item.fingerprint, item);
   }
   for (const original of drafts) {
-    const doc = { ...original, reasons: [], matchedDocumentIds: [], duplicateOf: undefined, discrepancyAmount: 0 };
+    const doc: AuditDocument = { ...original, reasons: [], matchedDocumentIds: [], duplicateOf: undefined, discrepancyAmount: 0 };
     if (doc.documentId.trim() && doc.vendor.trim() && doc.grandTotal !== null) {
       doc.fingerprint = await digest({
         documentId: doc.documentId.trim().toLowerCase(),
