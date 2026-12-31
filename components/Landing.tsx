@@ -41,10 +41,10 @@ const blueprints = [
 ];
 
 const suggestions = [
-  "When a Bill of Lading, Commercial Invoice, and Packing List arrive, verify ISO container numbers, gross/net weights, and alert Slack if mismatched",
-  "When a supplier invoice arrives, verify line-item math, block duplicate invoice numbers, and pause anything over $2,500 for approval",
-  "When a new lead webhook arrives, score budget and company domain, and send a formatted alert to Discord",
-  "When a refund request arrives, check order age and customer history, auto-approve under $50, and flag high-risk claims"
+  "Check incoming invoices for math errors and alert my Slack",
+  "Compare shipping Bill of Lading and Packing List weights",
+  "Qualify new sales leads and send hot leads to Discord",
+  "Sort customer support messages and flag urgent issues"
 ];
 
 const comparison = [
@@ -121,7 +121,7 @@ export default function Landing() {
           <div className="prompt-suggestion-chips">
             {suggestions.map((suggestion, index) => (
               <button key={suggestion} type="button" onClick={() => { setPrompt(suggestion); setPromptError(""); }}>
-                <span>0{index + 1}</span>{["Freight & Trade", "Finance & AP", "Sales & Leads", "E-Commerce & Support"][index]}
+                <span>0{index + 1}</span>{suggestion}
               </button>
             ))}
           </div>
@@ -226,7 +226,7 @@ export default function Landing() {
             <Link href="/app" className="pricing-cta">Start Free Now <ArrowRight size={15}/></Link>
           </article>
           <article className="pricing-card pricing-featured">
-            <span className="pricing-status roadmap">MOST POPULAR · WAITLIST</span>
+            <span className="pricing-status roadmap">MOST POPULAR / WAITLIST</span>
             <h3>Pro Cloud</h3>
             <div className="pricing-amount">$7 <small>/ month, proposed</small></div>
             <p>For work that needs to keep running when your computer is off.</p>
@@ -238,7 +238,7 @@ export default function Landing() {
               <li>90-day cloud history for runs and receipts</li>
               <li>Priority support</li>
             </ul>
-            <a href="mailto:hello@lenvik.com?subject=Pro%20Cloud%20waitlist" className="pricing-cta">Join Pro Waitlist <ArrowRight size={15}/></a>
+            <a href="/app" className="pricing-cta">Join Pro Waitlist <ArrowRight size={15}/></a>
           </article>
           <article className="pricing-card">
             <span className="pricing-status roadmap">TEAM PLAN PROPOSAL</span>
@@ -252,7 +252,7 @@ export default function Landing() {
               <li>Team activity logs and staff permissions</li>
               <li>One-on-one setup help for custom workflows</li>
             </ul>
-            <a href="mailto:hello@lenvik.com?subject=Business%20Team%20access" className="pricing-cta">Request Team Access <ArrowRight size={15}/></a>
+            <a href="/app" className="pricing-cta">Request Team Access <ArrowRight size={15}/></a>
           </article>
         </div>
         <p className="pricing-footnote">Pro Cloud and Business Team are proposed prices, not active subscriptions. Always-on cloud runs, WhatsApp delivery, and shared team access need hosted services and are not included in the free browser plan.</p>
@@ -270,7 +270,7 @@ export default function Landing() {
             <tbody>{comparison.map(row => <tr key={row[0]}>{row.map((cell, index) => <td key={index} className={index === 1 ? "lenvik-cell" : ""}>{cell}</td>)}</tr>)}</tbody>
           </table>
         </div>
-        <p className="automation-footnote">Pricing checked 31 Dec 2026. n8n Cloud Starter is €20/mo billed annually and its Community Edition is free to self-host; Zapier Professional starts at $19.99/mo billed annually and has a free plan. Lenvik's $0 refers to its browser-local core and available Vercel Hobby allowance, not unlimited hosted execution. Saved workflows and model keys remain in this browser. The 1/5/15-minute poller runs only while the workspace is open. The signed webhook endpoint verifies inbound events and issues a receipt, but does not execute browser-stored automations. External model and webhook providers may charge separately.</p>
+        <p className="automation-footnote">Competitor prices and plans can change. Lenvik Starter runs in your browser and is limited by your device and the free service allowances available to it. It is not unlimited cloud hosting. Saved workflows and model keys remain in this browser. Timed checks run only while the workspace is open. The public intake endpoint validates incoming events and returns a receipt. It does not run browser-stored automations. External AI and app providers may charge separately.</p>
       </section>
 
       <section className="automation-final-cta">
