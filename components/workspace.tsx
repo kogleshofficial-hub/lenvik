@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowDownToLine, ArrowUpFromLine, Boxes, Check, ChevronRight, Database, Download, FileText, Fingerprint, GitBranch, History, KeyRound, LayoutDashboard, LockKeyhole, Play, Plus, RefreshCw, RotateCcw, ScanSearch, ShieldAlert, ShieldCheck, Upload, Workflow, Zap } from 'lucide-react';
+import Link from 'next/link';
+import { Activity, ArrowDownToLine, Boxes, Check, Database, Download, FileText, Fingerprint, GitBranch, History, KeyRound, LayoutDashboard, LockKeyhole, Play, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Upload, Workflow, Zap } from 'lucide-react';
 import { compileIntent, templates } from '@/lib/engine/compiler';
 import { evaluate, makeSimulation } from '@/lib/engine/runtime';
 import { digest } from '@/lib/engine/ledger';
@@ -133,7 +134,7 @@ export default function Workspace() {
   const openFixture = (value: string) => setLegacyRaw(value);
 
   return <div className="app-shell">
-    <header className="topbar"><a className="brand" href="/">lenvik<span>.</span></a><div className="topbar-right"><span className="live-dot">LOCAL ENGINE</span><button className="btn" onClick={exportWorkspace}><Download size={14}/> Export workspace</button></div></header>
+    <header className="topbar"><Link className="brand" href="/">lenvik<span>.</span></Link><div className="topbar-right"><span className="live-dot">LOCAL ENGINE</span><button className="btn" onClick={exportWorkspace}><Download size={14}/> Export workspace</button></div></header>
     <div className="layout"><aside className="sidebar"><div className="side-label">WORKSPACE</div>{nav.map(([id, label, Icon]) => <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}><Icon size={16}/><span>{label}</span>{id === 'approvals' && pendingCount > 0 && <i>{pendingCount}</i>}</button>)}<div className="side-foot"><span>Browser-local execution</span><b>Infrastructure $0.00</b></div></aside>
       <main className="content"><div className="content-head"><div><div className="eyebrow">AUTONOMOUS OPERATIONS PLATFORM</div><h1>{nav.find(item => item[0] === tab)?.[1]}</h1></div><button className="btn subtle" onClick={() => loadData().then(() => setMessage('Workspace state refreshed.'))}><RefreshCw size={14}/> Refresh state</button></div>
         {message && <div className="notice"><span>{message}</span><button onClick={() => setMessage('')} aria-label="Dismiss message">×</button></div>}
