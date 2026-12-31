@@ -5,7 +5,7 @@ import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
   Activity, ArrowRight, Bot, Check, CheckCircle2, ChevronRight, Clock3, Copy, Download,
-  FileCheck2, FileSpreadsheet, FileText, GitBranch, Globe2, History, Loader2, LockKeyhole, Pause,
+  FileSpreadsheet, FileText, GitBranch, Globe2, History, Loader2, LockKeyhole, Pause,
   Play, Plus, RefreshCw, ShieldAlert, ShieldCheck, Upload, Webhook, X
 } from "lucide-react";
 import { compileIntent } from "@/lib/engine/compiler";
@@ -20,7 +20,6 @@ import {
 import type { Evaluation, WorkerBlueprint } from "@/lib/engine/types";
 import { getRecords, putRecord, recordWorkspaceTelemetry } from "@/lib/storage/db";
 import { relayRequest } from "@/lib/engine/connectors";
-import FreightVerification from "@/components/FreightVerification";
 import ConnectorHub from "@/components/ConnectorHub";
 import { derivePromptPlan, mergePromptRefinement } from "@/lib/engine/prompt-parser";
 
@@ -68,7 +67,7 @@ type ApprovalRecord = {
   aiOutput?: string;
   mappingDecisions?: HealingDecision[];
 };
-type Tab = "build" | "automations" | "approvals" | "runs" | "freight" | "connectors";
+type Tab = "build" | "automations" | "approvals" | "runs";
 type Blueprint = { title: string; intent: string; trigger: TriggerMode; aiTask: AiTask };
 type BuilderDraft = { id: string; prompt: string; createdAt: number };
 type BuilderChatMessage = { id: string; role: "assistant" | "user"; content: string };
@@ -862,8 +861,6 @@ export default function Workspace() {
         <button className={tab === "automations" ? "selected" : ""} onClick={() => setTab("automations")}><GitBranch size={16}/> My Automations <span>{automations.length}</span></button>
         <button className={tab === "approvals" ? "selected" : ""} onClick={() => setTab("approvals")}><ShieldCheck size={16}/> Needs Approval <span className="approval-counter">{approvals.length}</span></button>
         <button className={tab === "runs" ? "selected" : ""} onClick={() => setTab("runs")}><Activity size={16}/> Runs & Connections</button>
-        <button className={tab === "freight" ? "selected" : ""} onClick={() => setTab("freight")}><FileCheck2 size={16}/> Freight Audit</button>
-        <button className={tab === "connectors" ? "selected" : ""} onClick={() => setTab("connectors")}><Webhook size={16}/> Connectors</button>
       </nav>
 
       {message && <div className="workspace-message" role="status"><span>{message}</span><button onClick={() => setMessage("")} aria-label="Dismiss message"><X size={15}/></button></div>}
@@ -930,7 +927,7 @@ export default function Workspace() {
               <select id="action-type" value={actionType} onChange={event => setActionType(event.target.value as ActionType)}><option value="none">No external action yet</option><option value="slack">Send Slack incoming webhook</option><option value="discord">Send Discord webhook</option><option value="webhook">POST JSON to custom HTTPS endpoint / Sheets Apps Script</option></select>
               {actionType !== "none" && <><label className="field-label" htmlFor="action-url">Destination webhook URL</label><input id="action-url" type="url" value={actionUrl} onChange={event => setActionUrl(event.target.value)} placeholder="https://..." /><p className="field-note">Requests use the Lenvik HTTPS relay. It blocks private-network and local destinations. No action is sent for blocked or pending runs.</p></>}
               {actionType === "none" && <p className="field-note">The workflow still performs live local verification and saves a receipt. Connect an action to send a notification or data payload.</p>}
-              <button type="button" className="text-button" onClick={() => setTab("connectors")}>Open connector templates <ArrowRight size={13}/></button>
+              <button type="button" className="text-button" onClick={() => setTab("runs")}>Open connector templates <ArrowRight size={13}/></button>
             </div>
           </div>
 
@@ -1028,11 +1025,12 @@ export default function Workspace() {
 
           <div className="run-history-head"><h3>Execution history</h3><span>{runs.length} local record(s)</span></div>
           {runs.length === 0 ? <div className="empty-state compact-empty"><History size={24}/><strong>No runs recorded yet.</strong><p>Run a test to create the first local execution receipt.</p></div> : <div className="run-history-list">{runs.slice(0, 100).map(run => <article className="run-history-item" key={run.id}><div><span className="run-date">{new Date(run.at).toLocaleString()}</span><h4>{run.worker}</h4><p>{run.summary}</p><small>Source: {run.source} | Input SHA-256: {run.inputHash}</small><small>Receipt SHA-256: {run.hash}</small></div><span className={"run-status " + run.status}>{run.status.replace("_", " ")}</span></article>)}</div>}
+          <details className="workspace-connector-panel" open>
+            <summary>Connector templates and real service tests <ArrowRight size={14}/></summary>
+            <ConnectorHub/>
+          </details>
         </section>
       )}
-
-      {tab === "freight" && <FreightVerification/>}
-      {tab === "connectors" && <ConnectorHub/>}
 
       <footer className="workspace-footer"><span>Runs are local to this browser profile.</span><Link href="/documents">Open the separate document audit workspace <ArrowRight size={14}/></Link></footer>
     </main>

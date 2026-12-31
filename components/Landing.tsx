@@ -47,10 +47,10 @@ const suggestions = [
 ];
 
 const comparison = [
-  ["Setup method", "Plain English + editable pipeline", "Visual node canvas", "Step-by-step Zap builder"],
-  ["Changed API fields", "Confidence-scored field mapping + review", "Error workflows + manual recovery", "Autoreplay + task recovery"],
-  ["Mistake protection", "Math, policy, and approval guardrails", "IF / Code nodes + error workflows", "Filters, Paths + custom error handlers"],
-  ["Starting cost", "$0 local core (free allowance limits)", "€20/mo Starter, billed annually", "$19.99/mo Professional, billed annually"]
+  ["Setup method", "Plain English + editable pipeline", "Visual node canvas + templates", "Step-by-step builder"],
+  ["Broken API handling", "Confidence-gated renamed-field mapping", "Error workflows, retries, and manual recovery", "Autoreplay and recovery tools"],
+  ["Mistake protection", "Built-in deterministic checks + approval gate", "IF / Code nodes + error workflows", "Filters, Paths + Formatter"],
+  ["Starting cost", "$0 browser-local core; device and free-tier limits apply", "€20/mo Starter, billed annually; free self-hosted Community Edition", "From $19.99/mo Professional, billed annually; free plan available"]
 ];
 
 export default function Landing() {
@@ -142,7 +142,7 @@ export default function Landing() {
             </section>
           )}
         </div>
-        <p className="automation-lead">Build a clear Trigger &gt; AI &amp; Rules &gt; Real Action workflow without a node canvas. Process files and text, poll APIs while your workspace is open, use optional BYOK AI to classify or extract data, apply deterministic guardrails, and send real Slack, Discord, or custom HTTPS actions after checks pass.</p>
+        <p className="automation-lead">An AI automation platform for plain-English workflows. Process files and text, poll APIs while your workspace is open, map changed fields with confidence checks, and send real Slack, Discord, or custom HTTPS actions after deterministic rules pass. Test email-provider connections in Runs &amp; Connections. Signed inbound webhooks currently validate and receipt events; background webhook execution is not part of the browser-local engine.</p>
         <div className="automation-hero-actions">
           <Link href="/app" className="automation-primary">Build an Automation (Free) <ArrowRight size={17}/></Link>
           <a href="#builder" className="automation-secondary">Explore a live blueprint <GitBranch size={16}/></a>
@@ -259,7 +259,7 @@ export default function Landing() {
             <tbody>{comparison.map(row => <tr key={row[0]}>{row.map((cell, index) => <td key={index} className={index === 1 ? "lenvik-cell" : ""}>{cell}</td>)}</tr>)}</tbody>
           </table>
         </div>
-        <p className="automation-footnote">Pricing checked 31 Dec 2026. n8n lists Starter at €20/mo billed annually; Zapier lists Professional from $19.99/mo billed annually. Lenvik's $0 refers to its browser-local core and available free hosting allowance, not unlimited hosted execution. Saved workflows and model keys remain in this browser. The 1/5/15-minute poller runs only while the workspace is open. The signed webhook endpoint verifies inbound events and issues a receipt, but does not execute browser-stored automations. External model and webhook providers may charge separately.</p>
+        <p className="automation-footnote">Pricing checked 31 Dec 2026. n8n Cloud Starter is €20/mo billed annually and its Community Edition is free to self-host; Zapier Professional starts at $19.99/mo billed annually and has a free plan. Lenvik's $0 refers to its browser-local core and available Vercel Hobby allowance, not unlimited hosted execution. Saved workflows and model keys remain in this browser. The 1/5/15-minute poller runs only while the workspace is open. The signed webhook endpoint verifies inbound events and issues a receipt, but does not execute browser-stored automations. External model and webhook providers may charge separately.</p>
       </section>
 
       <section className="automation-final-cta">
