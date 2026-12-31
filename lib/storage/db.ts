@@ -11,7 +11,7 @@ export function openDb(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error ?? new Error('Could not open IndexedDB'));
   });
 }
-export async function put(store: string, value: { id: string }) {
+export async function put<T extends { id: string }>(store: string, value: T) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(value); tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { const error = tx.error; db.close(); reject(error); }; tx.onabort = () => { const error = tx.error; db.close(); reject(error); }; });
 }
@@ -44,7 +44,7 @@ export async function restoreSnapshot(snapshotId: string) {
   db.close(); return rollback;
 }
 export function getRecords<T>(store: string): Promise<T[]> { return getAll<T>(store); }
-export function putRecord(store: string, value: { id: string }): Promise<void> { return put(store, value); }
+export function putRecord<T extends { id: string }>(store: string, value: T): Promise<void> { return put(store, value); }
 
 export async function deleteRecord(store: string, id: string): Promise<void> {
   const db = await openDb();

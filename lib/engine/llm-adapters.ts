@@ -19,9 +19,11 @@ function toBase64(bytes: Uint8Array): string {
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
 }
-function fromBase64(value: string): Uint8Array {
+function fromBase64(value: string): ArrayBuffer {
   const binary = atob(value);
-  return Uint8Array.from(binary, character => character.charCodeAt(0));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes.buffer;
 }
 async function encryptionKey(): Promise<CryptoKey> {
   const existing = await getRecords<KeyRecord>("providerKeyMaterial");

@@ -74,47 +74,6 @@ export async function OPTIONS(request: NextRequest) {
 }
 export async function POST(request: NextRequest) {
   const started = Date.now();
-  try {
-    const length = Number(request.headers.get("content-length") || 0);
-    if (length > MAX_REQUEST_BYTES) return NextResponse.json({ error: "Request body exceeds the relay limit." }, { status: 413, headers: corsHeaders() });
-    const input = await request.json() as { targetUrl?: unknown; method?: unknown; headers?: unknown; body?: unknown };
-    if (typeof input.targetUrl !== "string" || input.targetUrl.length > 2048) return NextResponse.json({ error: "A targetUrl string is required." }, { status: 400, headers: corsHeaders() });
-    let target: URL;
-    try { target = new URL(input.targetUrl); } catch { return NextResponse.json({ error: "targetUrl must be a valid URL." }, { status: 400, headers: corsHeaders() }); }
-    const hostname = target.hostname.toLowerCase().replace(/\.$/, "");
-    if (target.protocol !== "https:" || target.username || target.password || target.port && target.port !== "443" || target.hash) {
-      return NextResponse.json({ error: "Only public HTTPS destinations on port 443 are accepted." }, { status: 400, headers: corsHeaders() });
-    }
-    if (!hostname || isIpLiteral(hostname) || hostname === "localhost" || blockedSuffixes.some(suffix => hostname.endsWith(suffix)) || !hostname.includes(".")) {
-      return NextResponse.json({ error: "Local, private, reserved, and IP-literal destinations are not accepted." }, { status: 403, headers: corsHeaders() });
-    }
-    const method = typeof input.method === "string" ? input.method.toUpperCase() : "POST";
-    if (!allowedMethods.has(method)) return NextResponse.json({ error: "Unsupported HTTP method." }, { status: 405, headers: corsHeaders() });
-    let body: string | undefined;
-    if (input.body !== undefined && input.body !== null) body = typeof input.body === "string" ? input.body : JSON.stringify(input.body);
-    if (body && new TextEncoder().encode(body).byteLength > MAX_REQUEST_BYTES) return NextResponse.json({ error: "Upstream request body exceeds the relay limit." }, { status: 413, headers: corsHeaders() });
-    await validatePublicDns(hostname);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    let upstream: Response;
-    try {
-      upstream = await fetch(target.toString(), { method, headers: safeHeaders(input.headers), body: ["GET", "DELETE"].includes(method) ? undefined : body, redirect: "manual", cache: "no-store", signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-    const responseBody = await upstream.text();
-    if (new TextEncoder().encode(responseBody).byteLength > MAX_RESPONSE_BYTES) return NextResponse.json({ error: "Upstream response exceeded the 1 MB relay limit.", status: upstream.status, latencyMs: Date.now() - started }, { status: 502, headers: corsHeaders() });
-    const latencyMs = Date.now() - started;
-    const headers = { ...corsHeaders(), "X-Lenvik-Upstream-Status": String(upstream.status), "X-Lenvik-Latency-Ms": String(latencyMs) };
-    if (upstream.status === 204 || upstream.status === 304) return new Response(null, { status: upstream.status, headers });
-    return NextResponse.json({ status: upstream.status, latencyMs, body: responseBody }, { status: upstream.status, headers });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "Relay request failed.";
-    const status = detail.includes("aborted") ? 504 : detail.includes("private or reserved") || detail.includes("did not resolve") ? 403 : 502;
-    return NextResponse.json({ error: detail, latencyMs: Date.now() - started }, { status, headers: corsHeaders() });
-  }
-}export async function POST(request: NextRequest) {
-  const started = Date.now();
   const origin = request.headers.get("origin");
   if (!isAllowedOrigin(origin)) {
     return NextResponse.json({ error: "This relay only accepts requests from the Lenvik application origin." }, { status: 403, headers: { "Cache-Control": "no-store" } });

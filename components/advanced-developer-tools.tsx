@@ -49,8 +49,14 @@ export default function AdvancedDeveloperTools() {
   }, []);
 
   useEffect(() => {
-    setProviderSettings(loadProviderSettings(provider));
+    let active = true;
     setProviderResult('');
+    void loadProviderSettings(provider).then(settings => {
+      if (active) setProviderSettings(settings);
+    }).catch(error => {
+      if (active) setProviderResult(error instanceof Error ? error.message : String(error));
+    });
+    return () => { active = false; };
   }, [provider]);
 
   const copyWebhookUrl = async () => {
@@ -103,20 +109,20 @@ export default function AdvancedDeveloperTools() {
     }
   };
 
-  const saveProvider = () => {
+  const saveProvider = async () => {
     try {
-      saveProviderSettings(providerSettings);
-      setProviderResult('Provider settings saved in this browser. The key is not sent to Lenvik.');
+      await saveProviderSettings(providerSettings);
+      setProviderResult('Provider settings encrypted and saved in this browser.');
     } catch (error) {
       setProviderResult(error instanceof Error ? error.message : String(error));
     }
   };
 
-  const removeProvider = () => {
+  const removeProvider = async () => {
     try {
-      deleteProviderSettings(provider);
-      setProviderSettings(loadProviderSettings(provider));
-      setProviderResult('Saved provider settings removed from this browser.');
+      await deleteProviderSettings(provider);
+      setProviderSettings(await loadProviderSettings(provider));
+      setProviderResult('Encrypted provider settings removed from this browser.');
     } catch (error) {
       setProviderResult(error instanceof Error ? error.message : String(error));
     }
