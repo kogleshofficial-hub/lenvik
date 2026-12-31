@@ -1,0 +1,10 @@
+export type RuleKind = 'threshold' | 'duplicate' | 'math' | 'trust' | 'required' | 'guardrail' | 'currency' | 'date' | 'quantity';
+export type Rule = { id: string; label: string; kind: RuleKind; field?: string; value?: number; enabled?: boolean };
+export type WorkerBlueprint = { id: string; name: string; intent: string; department: string; rules: Rule[]; createdAt: number; makerChecker?: boolean; riskThreshold?: number; schema?: FieldSpec[] };
+export type FieldType = 'string' | 'number' | 'date' | 'email' | 'currency' | 'boolean';
+export type FieldSpec = { field: string; type: FieldType; required?: boolean; aliases?: string[] };
+export type Check = { label: string; passed: boolean; detail: string; severity?: 'block' | 'review' };
+export type Evaluation = { status: 'approved' | 'review' | 'rejected'; reasons: string[]; checks: Check[]; normalized?: Record<string, unknown> };
+export type LedgerEntry = { id: string; at: number; worker: string; status: string; summary: string; hash: string; payload: unknown; workerId?: string; inputHash?: string };
+export type ApprovalItem = { id: string; at: number; kind: string; title: string; status: 'review' | 'approved' | 'rejected'; detail: string; payload?: unknown; candidates?: unknown[] };
+export type EntityMemory = { id: string; entity: string; flagged: boolean; trustScore: number; updatedAt: number; dailySpend?: Record<string, number> };
