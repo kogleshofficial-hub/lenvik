@@ -194,7 +194,7 @@ export default function FreightVerification() {
           </div>
         ) : (
           <pre className="terminal freight-raw-json">{JSON.stringify(documents, null, 2)}</pre>
-        )
+        )}
       </div>}
       {audit && <div className="workspace-config-card">
         <div className="workspace-section-heading">
