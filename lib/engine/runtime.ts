@@ -18,6 +18,11 @@ export function evaluate(blueprint: WorkerBlueprint, payload: Record<string, unk
   if ('amount' in payload && !safeNumber(payload.amount)) add('Amount type', false, 'Amount must be a finite number');
   if (payload.currency !== undefined && (typeof payload.currency !== 'string' || !/^[A-Z]{3}$/.test(payload.currency))) add('Currency format', false, 'Currency must use a three-letter uppercase code');
   if (payload.date !== undefined && (typeof payload.date !== 'string' || Number.isNaN(Date.parse(payload.date)))) add('Date validity', false, 'Date must parse as a valid date string');
+  if ('declaredWeightKg' in payload || 'actualWeightKg' in payload) {
+    const declared = payload.declaredWeightKg;
+    const actual = payload.actualWeightKg;
+    add('Cargo weight matches the packing list', safeNumber(declared) && safeNumber(actual) && Math.abs(declared - actual) <= 0.01, `Declared weight ${String(declared)} kg; packing list weight ${String(actual)} kg`);
+  }
   for (const rule of blueprint.rules.filter(r => r.enabled !== false)) {
     if (rule.kind === 'threshold') {
       const value = payload[rule.field || 'amount'];
@@ -29,8 +34,14 @@ export function evaluate(blueprint: WorkerBlueprint, payload: Record<string, unk
       if (items !== undefined) {
         const values = Array.isArray(items) ? items.map(v => typeof v === 'number' ? v : isPlainRecord(v) ? Number(v.quantity) * Number(v.unitPrice) : Number.NaN) : [];
         const sum = values.reduce((a, b) => a + b, 0);
+        const subtotal = payload.subtotal;
+        const tax = payload.tax;
         const total = payload.total;
-        add(rule.label, values.length > 0 && values.every(Number.isFinite) && safeNumber(total) && Math.abs(sum - total) <= 0.01, `Computed ${sum}; declared ${String(total)}`);
+        const expectedSubtotal = safeNumber(subtotal) ? subtotal : sum;
+        const expectedTotal = safeNumber(subtotal) && safeNumber(tax) ? subtotal + tax : sum;
+        const linesMatch = values.length > 0 && values.every(Number.isFinite) && Math.abs(sum - expectedSubtotal) <= 0.01;
+        const totalMatches = safeNumber(total) && Math.abs(expectedTotal - total) <= 0.01;
+        add(rule.label, linesMatch && totalMatches, `Line items ${sum}; subtotal ${String(subtotal ?? sum)}; tax ${String(tax ?? 0)}; total ${String(total)}`);
       }
     }
     if (rule.kind === 'trust') add(rule.label, !flags.includes(String(payload[rule.field || 'entity'] ?? '')), 'Entity risk register lookup');
