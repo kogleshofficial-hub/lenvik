@@ -37,9 +37,9 @@ const blueprints = [
 
 const comparison = [
   ["Setup method", "Plain English + editable pipeline", "Visual node canvas", "Step-by-step Zap builder"],
-  ["Changed API fields", "Confidence-checked mapping + review", "Error workflows and manual recovery", "Task history and replay tools"],
-  ["Mistake protection", "Deterministic rules + approval gates", "Configurable nodes and error routes", "Filters, Paths, and formatter steps"],
-  ["Starting cost", "Local core: $0 hosting target. API usage may apply.", "Cloud Starter: €20/month, billed annually", "Professional: from $19.99/month, billed annually"]
+  ["Changed API fields", "Confidence-scored field mapping + review", "Error workflows + manual recovery", "Autoreplay + task recovery"],
+  ["Mistake protection", "Math, policy, and approval guardrails", "IF / Code nodes + error workflows", "Filters, Paths + custom error handlers"],
+  ["Starting cost", "$0 local core (free allowance limits)", "€20/mo Starter, billed annually", "$19.99/mo Professional, billed annually"]
 ];
 
 export default function Landing() {
@@ -61,7 +61,7 @@ export default function Landing() {
       <section className="automation-hero">
         <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION WITHOUT THE NODE SPAGHETTI</div>
         <h1>Describe the automation. <em>Lenvik builds, verifies, and runs it.</em></h1>
-        <p className="automation-lead">Replace node-heavy setup with local-first automations. Describe what should happen, process files or browser-fed events with optional AI, verify each run with deterministic rules, and send real Slack, Discord, or custom HTTPS actions when approved.</p>
+        <p className="automation-lead">Build a clear Trigger -> AI & Rules -> Real Action workflow without a node canvas. Process files and text, poll APIs while your workspace is open, use optional BYOK AI to classify or extract data, apply deterministic guardrails, and send real Slack, Discord, or custom HTTPS actions after checks pass.</p>
         <div className="automation-hero-actions">
           <Link href="/app" className="automation-primary">Build an Automation (Free) <ArrowRight size={17}/></Link>
           <a href="#builder" className="automation-secondary">Explore a live blueprint <GitBranch size={16}/></a>
@@ -132,7 +132,7 @@ export default function Landing() {
             <tbody>{comparison.map(row => <tr key={row[0]}>{row.map((cell, index) => <td key={index} className={index === 1 ? "lenvik-cell" : ""}>{cell}</td>)}</tr>)}</tbody>
           </table>
         </div>
-        <p className="automation-footnote">Pricing snapshot checked 31 Dec 2026. Lenvik's local core is designed to run on the Vercel Hobby hosting allowance, not to provide unlimited hosted execution. External model and webhook providers may have their own charges, rate limits, and browser CORS rules.</p>
+        <p className="automation-footnote">Pricing checked 31 Dec 2026. n8n lists Starter at €20/mo billed annually; Zapier lists Professional from $19.99/mo billed annually. Lenvik's $0 refers to its browser-local core and available free hosting allowance, not unlimited hosted execution. Saved workflows and model keys remain in this browser. The 1/5/15-minute poller runs only while the workspace is open. The signed webhook endpoint verifies inbound events and issues a receipt, but does not execute browser-stored automations. External model and webhook providers may charge separately.</p>
       </section>
 
       <section className="automation-final-cta">
