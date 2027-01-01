@@ -104,7 +104,7 @@ export default function Landing() {
 
       <section className="automation-hero">
         <div className="automation-eyebrow"><span className="eyebrow-dot"/> AI AUTOMATION SERVICE</div>
-        <h1>Describe the automation. <em>Lenvik builds it, checks every step, and runs it.</em></h1>
+        <h1>Type what you want done. <em>Lenvik builds it, checks the math, and runs it without messy charts.</em></h1>
         <div className="automation-prompt-builder">
           <div className="prompt-builder-label">DESCRIBE YOUR AUTOMATION</div>
           <form className="prompt-builder-form" onSubmit={buildPrompt}>
@@ -129,13 +129,14 @@ export default function Landing() {
           {builtPlan && (
             <section className="hero-generated-pipeline" aria-live="polite">
               <div className="hero-generated-head">
-                <div><span>LIVE AUTOMATION BLUEPRINT</span><strong>Your request, mapped into three stages</strong></div>
+                <div><span>LIVE AUTOMATION BLUEPRINT</span><strong>Your request, mapped into four steps</strong></div>
                 <small>LOCAL DRAFT</small>
               </div>
               <div className="hero-generated-stages">
                 <article><span>01 / TRIGGER</span><strong>{builtPlan.trigger}</strong></article>
-                <article><span>02 / AI &amp; VERIFICATION RULES</span><strong>{builtPlan.verification}</strong></article>
-                <article><span>03 / OUTBOUND ACTION</span><strong>{builtPlan.action}</strong></article>
+                <article><span>02 / READER</span><strong>Read and normalize the fields needed for this task.</strong></article>
+                <article><span>03 / CHECKS</span><strong>{builtPlan.verification}</strong></article>
+                <article><span>04 / ACTION</span><strong>{builtPlan.action}</strong></article>
               </div>
               <button className="hero-generated-cta" type="button" onClick={openWorkspace} disabled={openingWorkspace}>
                 {openingWorkspace ? "Saving your automation..." : "Open & Run in Workspace"} <ArrowRight size={16}/>
@@ -159,8 +160,8 @@ export default function Landing() {
       <section className="automation-builder-section" id="builder">
         <div className="automation-section-head">
           <div className="automation-eyebrow">A BETTER WAY TO BUILD</div>
-          <h2>One clear line. Three useful stages.</h2>
-          <p>Choose an automation blueprint. The pipeline changes with it, so the trigger, checks, and final action stay obvious.</p>
+          <h2>One clear line. Four useful steps.</h2>
+          <p>Choose an automation blueprint. The pipeline changes with it, so the trigger, reader, checks, and final action stay obvious.</p>
         </div>
         <div className="automation-builder">
           <div className="automation-blueprint-list" role="tablist" aria-label="Automation blueprints">
@@ -183,11 +184,17 @@ export default function Landing() {
             <div className="pipeline-stage">
               <div className="pipeline-number">02</div>
               <div className="pipeline-icon brain"><Bot size={20}/></div>
-              <div><small>AI & VERIFICATION BRAIN</small><strong>{blueprint.brain}</strong><p>Optional Optional AI help, renamed field checks, and automatic safety checks.</p></div>
+              <div><small>READER</small><strong>{blueprint.brain}</strong><p>Read the incoming fields and prepare them for the checks.</p></div>
             </div>
             <div className="pipeline-connector"><i/></div>
             <div className="pipeline-stage">
               <div className="pipeline-number">03</div>
+              <div className="pipeline-icon brain"><ShieldCheck size={20}/></div>
+              <div><small>CHECKS</small><strong>Required fields, totals, duplicates, and exceptions</strong><p>Uncertain or failed records stay paused for review.</p></div>
+            </div>
+            <div className="pipeline-connector"><i/></div>
+            <div className="pipeline-stage">
+              <div className="pipeline-number">04</div>
               <div className="pipeline-icon action"><CheckCircle2 size={20}/></div>
               <div><small>REAL OUTBOUND ACTION</small><strong>{blueprint.action}</strong><p>Configured HTTPS requests run only after checks and required approval.</p></div>
             </div>
@@ -198,7 +205,7 @@ export default function Landing() {
       </section>
 
       <section className="automation-principles" id="how">
-        <div><span className="principle-icon"><GitBranch size={19}/></span><strong>No node spiderwebs</strong><p>Start with a plain-English instruction and edit the three stages directly.</p></div>
+        <div><span className="principle-icon"><GitBranch size={19}/></span><strong>No node spiderwebs</strong><p>Start with a plain-English instruction and edit the four steps directly.</p></div>
         <div><span className="principle-icon"><ShieldCheck size={19}/></span><strong>Checks before effects</strong><p>Validate data, detect duplicates, and hold exceptions before external actions fire.</p></div>
         <div><span className="principle-icon"><Clock3 size={19}/></span><strong>Useful on a free stack</strong><p>Run local workflows and active-session polling without a paid model account.</p></div>
       </section>
@@ -226,10 +233,10 @@ export default function Landing() {
             <Link href="/app" className="pricing-cta">Start Free Now <ArrowRight size={15}/></Link>
           </article>
           <article className="pricing-card pricing-featured">
-            <span className="pricing-status roadmap">MOST POPULAR / WAITLIST</span>
+            <span className="pricing-status roadmap">PRO CLOUD WAITLIST</span>
             <h3>Pro Cloud</h3>
-            <div className="pricing-amount">$7 <small>/ month, proposed</small></div>
-            <p>For work that needs to keep running when your computer is off.</p>
+            <div className="pricing-amount">$5 <small>/ month</small></div>
+            <p>Less than one coffee, 24/7 cloud runs for work that needs to keep going while your computer is off.</p>
             <ul>
               <li>Everything in Starter</li>
               <li>Runs in the cloud when your computer is off</li>
@@ -243,8 +250,8 @@ export default function Landing() {
           <article className="pricing-card">
             <span className="pricing-status roadmap">TEAM PLAN PROPOSAL</span>
             <h3>Business Team</h3>
-            <div className="pricing-amount">$49 <small>/ month, proposed</small></div>
-            <p>Made for growing businesses and busy operations teams.</p>
+            <div className="pricing-amount">$29 <small>/ month</small></div>
+            <p>Shared team inbox &amp; ERP sync for growing operations teams.</p>
             <ul>
               <li>Everything in Pro Cloud</li>
               <li>Shared approval inbox for up to 10 team members</li>

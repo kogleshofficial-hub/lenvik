@@ -1,192 +1,124 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
-import { Bot, Cpu, Loader2, Send, Sparkles } from "lucide-react";
-import { mergePromptRefinement } from "@/lib/engine/prompt-parser";
+import { useState, type FormEvent } from "react";
+import { Bot, Loader2, Send } from "lucide-react";
 import { putRecord } from "@/lib/storage/db";
 
 type ChatMessage = { id: string; role: "assistant" | "user"; content: string };
-type ModelChoice = "Qwen2.5-0.5B-Instruct-q4f16_1-MLC" | "Qwen2.5-1.5B-Instruct-q4f16_1-MLC";
-type Engine = {
-  chat: {
-    completions: {
-      create: (input: {
-        messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
-        temperature: number;
-        max_tokens: number;
-        stream: true;
-        response_format?: { type: "json_object" };
-      }) => Promise<AsyncIterable<{ choices?: Array<{ delta?: { content?: string } }> }>>;
-    };
-  };
+type GeneratedFlow = {
+  mode: "workflow";
+  reply: string;
+  intent: string;
+  title: string;
+  category: "Finance" | "Logistics" | "Sales" | "Support" | "Operations";
+  steps: { trigger: string; reader: string; checks: string; action: string };
+  goodSample: Record<string, unknown>;
+  badSample: Record<string, unknown>;
 };
 type Props = {
   currentIntent: string;
   messages: ChatMessage[];
   onMessagesChange: (messages: ChatMessage[]) => void;
   onApplyIntent: (intent: string) => void;
+  onApplyFlow: (flow: GeneratedFlow) => void;
   draftId: string | null;
 };
-const MODEL_OPTIONS: { id: ModelChoice; label: string; memory: string }[] = [
-  { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Light model, 0.5B", memory: "About 945 MB estimated GPU memory" },
-  { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Stronger model, 1.5B", memory: "About 1.6 GB estimated GPU memory" }
-];
-function readJson(text: string): { updatedIntent?: string; reply?: string } | null {
-  const first = text.indexOf("{");
-  const last = text.lastIndexOf("}");
-  if (first < 0 || last <= first) return null;
-  try {
-    const value = JSON.parse(text.slice(first, last + 1)) as Record<string, unknown>;
-    return {
-      updatedIntent: typeof value.updatedIntent === "string" ? value.updatedIntent : undefined,
-      reply: typeof value.reply === "string" ? value.reply : undefined
-    };
-  } catch {
-    return null;
-  }
-}
 function makeId() { return crypto.randomUUID(); }
 
-export default function LocalAIChat({ currentIntent, messages, onMessagesChange, onApplyIntent, draftId }: Props) {
-  const [modelId, setModelId] = useState<ModelChoice>(MODEL_OPTIONS[0].id);
-  const [status, setStatus] = useState("AI model not loaded");
-  const [progress, setProgress] = useState(0);
-  const [progressText, setProgressText] = useState("");
-  const [loading, setLoading] = useState(false);
+export default function LocalAIChat({ currentIntent, messages, onMessagesChange, onApplyIntent, onApplyFlow, draftId }: Props) {
   const [sending, setSending] = useState(false);
   const [input, setInput] = useState("");
-  const [streamingText, setStreamingText] = useState("");
   const [warning, setWarning] = useState("");
-  const engineRef = useRef<Engine | null>(null);
-  const loadedModelRef = useRef<ModelChoice | null>(null);
-
-  const loadModel = async (): Promise<Engine> => {
-    if (engineRef.current && loadedModelRef.current === modelId) return engineRef.current;
-    if (!("gpu" in navigator)) {
-      throw new Error("This browser does not support WebGPU. Use a recent Chrome or Edge browser on a device with a supported GPU.");
-    }
-    setLoading(true);
-    setProgress(0);
-    setProgressText("Starting the local AI engine...");
-    setStatus("Preparing model");
-    setWarning("");
-    try {
-      const webllm = await import("@mlc-ai/web-llm");
-      const engine = await webllm.CreateMLCEngine(modelId, {
-        initProgressCallback: (report: { progress: number; text: string }) => {
-          const percent = Math.max(0, Math.min(100, Math.round(report.progress * 100)));
-          setProgress(percent);
-          setProgressText(report.text || "Downloading model files");
-        }
-      });
-      const typed = engine as unknown as Engine;
-      engineRef.current = typed;
-      loadedModelRef.current = modelId;
-      setStatus("Local AI ready");
-      setProgress(100);
-      setProgressText("Model is ready in this browser.");
-      return typed;
-    } catch (error) {
-      setStatus("Could not load model");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [status, setStatus] = useState("Ready");
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const userText = input.trim();
-    if (!userText || sending || loading) return;
+    if (!userText || sending) return;
     const userMessage: ChatMessage = { id: makeId(), role: "user", content: userText };
     const pendingMessages = [...messages, userMessage];
     onMessagesChange(pendingMessages);
     setInput("");
     setSending(true);
-    setStreamingText("");
     setWarning("");
+    setStatus("Building");
     try {
-      const engine = await loadModel();
-      const history = pendingMessages.slice(-8).map(item => ({ role: item.role, content: item.content }));
-      const systemPrompt = [
-        "You are Lenvik, a careful AI automation builder for small businesses.",
-        "The user describes work in everyday words. Help them build and refine one automation.",
-        "Return only a valid JSON object with exactly two string fields: updatedIntent and reply.",
-        "updatedIntent must be a complete, concise version of the automation request, preserving existing requirements and applying the newest request. If the user asks a general question, keep the current automation unchanged.",
-        "reply must answer the user naturally in plain English and briefly explain what changed.",
-        "Never claim an automation ran, a message was sent, or an external app was connected. Never invent webhook URLs, API keys, business records, or test results.",
-        "Do not output code, HTML, markdown fences, or extra JSON fields. Do not tell the workflow engine to execute arbitrary code.",
-        "Current automation instruction: " + currentIntent,
-        "Use the conversation messages that follow to understand the newest request. The latest user message is the instruction to apply."
-      ].join("\n");
-      const stream = await engine.chat.completions.create({
-        messages: [{ role: "system", content: systemPrompt }, ...history],
-        temperature: 0.2,
-        max_tokens: 320,
-        stream: true,
-        response_format: { type: "json_object" }
+      const userApiKey = window.localStorage.getItem("lenvik-user-api-key") || "";
+      const userApiProvider = window.localStorage.getItem("lenvik-user-api-provider") === "gemini" ? "gemini" : "groq";
+      const userApiModel = window.localStorage.getItem("lenvik-user-api-model") || "";
+      const response = await fetch("/api/build-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          message: userText,
+          currentIntent,
+          messages: pendingMessages.slice(-8),
+          userApiKey,
+          userApiProvider,
+          userApiModel
+        })
       });
-      let output = "";
-      for await (const chunk of stream) {
-        const token = chunk.choices?.[0]?.delta?.content ?? "";
-        output += token;
-        setStreamingText(output);
+      const result = await response.json() as {
+        mode?: string; reply?: string; error?: string; intent?: string;
+        title?: string; category?: GeneratedFlow["category"]; steps?: GeneratedFlow["steps"];
+        goodSample?: Record<string, unknown>; badSample?: Record<string, unknown>;
+      };
+      if (!response.ok) throw new Error(result.error || "The workflow service returned an error.");
+      const reply = result.reply || "I have processed that request.";
+      if (result.mode === "workflow" && result.steps && result.goodSample && result.badSample) {
+        onApplyFlow({
+          mode: "workflow",
+          reply,
+          intent: result.intent || userText,
+          title: result.title || "Operations Data Check",
+          category: result.category || "Operations",
+          steps: result.steps,
+          goodSample: result.goodSample,
+          badSample: result.badSample
+        });
+      } else {
+        onApplyIntent(currentIntent);
       }
-      const parsed = readJson(output);
-      const updatedIntent = parsed?.updatedIntent?.trim().slice(0, 3000) || mergePromptRefinement(currentIntent, userText);
-      const reply = parsed?.reply?.trim() || (output.trim() ? output.trim() : "I received your request, but the model did not return a readable answer. Please try that message again.");
-      onApplyIntent(updatedIntent);
       const assistantMessage: ChatMessage = { id: makeId(), role: "assistant", content: reply };
       const nextMessages = [...pendingMessages, assistantMessage];
       onMessagesChange(nextMessages);
       if (draftId) {
-        await putRecord("builderDrafts", { id: draftId, prompt: updatedIntent, createdAt: Date.now(), messages: nextMessages });
+        try {
+          await putRecord("builderDrafts", { id: draftId, prompt: result.intent || currentIntent, createdAt: Date.now(), messages: nextMessages });
+        } catch {
+          setWarning("The reply is ready, but this chat could not be saved in the current browser.");
+        }
       }
-      if (!parsed?.updatedIntent || !parsed.reply) {
-        setWarning("The local model answered, but its workflow update was incomplete. Lenvik used its safe text rules to apply your latest instruction.");
-      }
-      setStreamingText("");
+      setStatus(result.mode === "workflow" ? "Workflow ready" : "Chat reply");
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       setWarning(detail);
-      setStatus("AI needs attention");
-      const errorMessage: ChatMessage = { id: makeId(), role: "assistant", content: "I could not reach the local AI model. Your instruction was not changed. " + detail };
-      onMessagesChange([...pendingMessages, errorMessage]);
+      setStatus("Needs attention");
+      onMessagesChange([...pendingMessages, { id: makeId(), role: "assistant", content: "I could not build that workflow. " + detail }]);
     } finally {
       setSending(false);
     }
   };
 
-  const selected = MODEL_OPTIONS.find(item => item.id === modelId) || MODEL_OPTIONS[0];
   return (
-    <section className="local-ai-chat" aria-label="Lenvik local AI chat">
+    <section className="local-ai-chat" aria-label="Lenvik workflow chat">
       <div className="local-ai-head">
         <div>
-          <strong><Bot size={16} style={{ display: "inline", verticalAlign: "middle", marginRight: 7 }}/> Talk to Lenvik AI</strong>
-          <p>A real language model runs on your device. No AI account, API key, or per-message fee.</p>
+          <strong><Bot size={16} style={{ display: "inline", verticalAlign: "middle", marginRight: 7 }}/> Talk to Lenvik</strong>
+          <p>Describe a task or ask for a change. Lenvik builds four editable steps and sample records.</p>
         </div>
         <span className="local-ai-status">{status}</span>
       </div>
-      <div className="local-ai-controls">
-        <select aria-label="Choose local AI model" value={modelId} onChange={event => { setModelId(event.target.value as ModelChoice); setWarning(""); }} disabled={loading || sending || Boolean(engineRef.current)}>
-          {MODEL_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-        <button className="local-ai-load" type="button" onClick={() => { void loadModel().catch(error => setWarning(error instanceof Error ? error.message : String(error))); }} disabled={loading || sending || Boolean(engineRef.current && loadedModelRef.current === modelId)}>
-          {loading ? <><Loader2 size={14} className="spin"/> Loading model</> : engineRef.current && loadedModelRef.current === modelId ? <><Cpu size={14}/> Model loaded</> : <><Sparkles size={14}/> Load free AI</>}
-        </button>
-        <span className="local-ai-disclosure">{selected.memory}</span>
-      </div>
-      {loading && <><div className="local-ai-progress"><span style={{ width: progress + "%" }}/></div><div className="local-ai-progress-text">{progress}% · {progressText}</div></>}
       <div className="local-ai-messages" aria-live="polite">
-        {messages.map(item => <div key={item.id} className={"local-ai-message " + item.role}><span>{item.role === "user" ? "YOU" : "LENVIK AI"}</span><p>{item.content}</p></div>)}
-        {streamingText && <div className="local-ai-message assistant"><span>LENVIK AI</span><p>{streamingText}</p></div>}
-        {sending && !streamingText && <div className="local-ai-message assistant"><span>LENVIK AI</span><p>Preparing a reply on this device...</p></div>}
+        {messages.map(item => <div key={item.id} className={"local-ai-message " + item.role}><span>{item.role === "user" ? "YOU" : "LENVIK"}</span><p>{item.content}</p></div>)}
+        {sending && <div className="local-ai-message assistant"><span>LENVIK</span><p>Building the workflow and sample records...</p></div>}
       </div>
       <form className="local-ai-form" onSubmit={submit}>
-        <input value={input} onChange={event => setInput(event.target.value)} placeholder="Tell Lenvik what to build or change..." aria-label="Message Lenvik AI" disabled={sending || loading}/>
-        <button className="local-ai-send" type="submit" disabled={!input.trim() || sending || loading}><Send size={14}/> Send</button>
+        <input value={input} onChange={event => setInput(event.target.value)} placeholder="Tell Lenvik what to build or change..." aria-label="Message Lenvik" disabled={sending}/>
+        <button className="local-ai-send" type="submit" disabled={!input.trim() || sending}>{sending ? <Loader2 className="spin" size={14}/> : <Send size={14}/>} Send</button>
       </form>
-      <p className="local-ai-disclosure">The first model download can be large and needs internet. WebLLM caches model files in this browser when supported. After download, chat inference runs locally. Your prompts are not sent to an AI API. Business rules and approvals still run through Lenvik's separate checks.</p>
+      <p className="local-ai-disclosure">Requests use the server route. Lenvik uses its Groq server key when available, your saved Groq or Gemini key when selected, or a local rules-based builder when no key is set.</p>
       {warning && <p className="local-ai-warning" role="alert">{warning}</p>}
     </section>
   );

@@ -73,6 +73,16 @@ type Tab = "build" | "automations" | "approvals" | "runs";
 type Blueprint = { title: string; intent: string; trigger: TriggerMode; aiTask: AiTask };
 type BuilderDraft = { id: string; prompt: string; createdAt: number; messages?: BuilderChatMessage[] };
 type BuilderChatMessage = { id: string; role: "assistant" | "user"; content: string };
+type GeneratedFlow = {
+  mode: "workflow";
+  reply: string;
+  intent: string;
+  title: string;
+  category: "Finance" | "Logistics" | "Sales" | "Support" | "Operations";
+  steps: { trigger: string; reader: string; checks: string; action: string };
+  goodSample: Record<string, unknown>;
+  badSample: Record<string, unknown>;
+};
 const blueprints: Blueprint[] = [
   { title: "Lead Webhook -> AI Qualifier -> Discord/Slack Alert", intent: "When a lead arrives, classify the company fit, require a stable lead ID and company name, block duplicate lead IDs, and alert sales when qualified.", trigger: "webhook", aiTask: "Classify" },
   { title: "Order/Invoice Arrival -> Math & Fraud Check -> Approval + Export", intent: "When an invoice arrives, reconcile line items against subtotal and tax, block duplicate invoice IDs, require vendor details, and pause mismatches for review.", trigger: "file", aiTask: "Extract Custom JSON" },
@@ -232,8 +242,17 @@ export default function Workspace() {
   const [webhookTest, setWebhookTest] = useState("");
   const [webhookTestBusy, setWebhookTestBusy] = useState(false);
   const [webhookAutomationId, setWebhookAutomationId] = useState("");
+  const [generatedFlow, setGeneratedFlow] = useState<GeneratedFlow | null>(null);
+  const [sampleTest, setSampleTest] = useState<{ kind: "good" | "bad"; evaluation: Evaluation } | null>(null);
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [userApiProvider, setUserApiProvider] = useState<"groq" | "gemini">("groq");
+  const [userApiKeyDraft, setUserApiKeyDraft] = useState("");
+  const [userApiModel, setUserApiModel] = useState("llama-3.3-70b-versatile");
+  const [stepFourDrawerOpen, setStepFourDrawerOpen] = useState(false);
+  const [cloudPopover, setCloudPopover] = useState<"morning" | "inbox" | null>(null);
+  const [waitlistEmail, setWaitlistEmail] = useState("");
   const [builderMessages, setBuilderMessages] = useState<BuilderChatMessage[]>([
-    { id: "builder-welcome", role: "assistant", content: "Tell me what to add, remove, or change. I will update the three stages without running an action." }
+    { id: "builder-welcome", role: "assistant", content: "Tell me what to add, remove, or change. I will update the four steps without running an action." }
   ]);
   const builderDraftId = useRef<string | null>(null);
   const draftId = useRef("draft-" + newId());
@@ -272,6 +291,68 @@ export default function Workspace() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  useEffect(() => {
+    const savedKey = window.localStorage.getItem("lenvik-user-api-key") || "";
+    const savedProvider = window.localStorage.getItem("lenvik-user-api-provider");
+    const savedModel = window.localStorage.getItem("lenvik-user-api-model");
+    if (savedProvider === "gemini") {
+      setUserApiProvider("gemini");
+      setUserApiModel(savedModel || "gemini-2.5-flash");
+    } else {
+      setUserApiProvider("groq");
+      setUserApiModel(savedModel || "llama-3.3-70b-versatile");
+    }
+    setUserApiKeyDraft(savedKey);
+    setWaitlistEmail(window.localStorage.getItem("lenvik-cloud-waitlist-email") || "");
+
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const encodedFlow = hashParams.get("flow");
+    if (!encodedFlow) return;
+    try {
+      const binary = window.atob(encodedFlow);
+      const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+      const shared = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      if (!shared || typeof shared !== "object") return;
+      const item = shared as Record<string, unknown>;
+      const steps = item.steps as Record<string, unknown> | undefined;
+      const goodSample = asRecord(item.goodSample);
+      const badSample = asRecord(item.badSample);
+      if (
+        typeof item.intent !== "string" || !steps ||
+        !["trigger", "reader", "checks", "action"].every(key => typeof steps[key] === "string") ||
+        !Object.keys(goodSample).length || !Object.keys(badSample).length
+      ) return;
+      const imported: GeneratedFlow = {
+        mode: "workflow",
+        reply: typeof item.reply === "string" ? item.reply : "Shared workflow loaded.",
+        intent: item.intent,
+        title: typeof item.title === "string" ? item.title : "Shared Workflow",
+        category: ["Finance", "Logistics", "Sales", "Support", "Operations"].includes(String(item.category))
+          ? item.category as GeneratedFlow["category"] : "Operations",
+        steps: {
+          trigger: String(steps.trigger),
+          reader: String(steps.reader),
+          checks: String(steps.checks),
+          action: String(steps.action)
+        },
+        goodSample,
+        badSample
+      };
+      setGeneratedFlow(imported);
+      setIntent(imported.intent);
+      const plan = derivePromptPlan(imported.intent);
+      setTriggerMode(plan.triggerMode);
+      setAiTask(plan.aiTask);
+      setAiEnabled(true);
+      setActionType(plan.actionType);
+      setInputText(JSON.stringify(imported.goodSample, null, 2));
+      setTab("build");
+      setMessage("Shared workflow loaded. It is ready to test in this browser.");
+    } catch {
+      setMessage("This flow link could not be read. Ask the sender for a new link.");
+    }
+  }, []);
 
   useEffect(() => {
     const pendingDraftId = new URLSearchParams(window.location.search).get("draft");
@@ -522,6 +603,22 @@ export default function Workspace() {
     setBuilderMessages([{ id: "preset-" + newId(), role: "assistant", content: "Preset loaded. Add a change below and I will refine this pipeline." }]);
   };
 
+  const applyGeneratedFlow = (flow: GeneratedFlow) => {
+    setGeneratedFlow(flow);
+    setIntent(flow.intent);
+    setSelectedBlueprint(-1);
+    const plan = derivePromptPlan(flow.intent);
+    setTriggerMode(plan.triggerMode);
+    setAiTask(plan.aiTask);
+    setAiEnabled(true);
+    setActionType(plan.actionType);
+    if (plan.actionType !== "none" && plan.actionType !== actionType) setActionUrl("");
+    setInputText(JSON.stringify(flow.goodSample, null, 2));
+    setSampleTest(null);
+    setTab("build");
+    setMessage(flow.reply);
+  };
+
   const applyLocalAiIntent = (updatedIntent: string) => {
     const plan = derivePromptPlan(updatedIntent);
     const destinationChanged = plan.actionType !== "none" && plan.actionType !== actionType;
@@ -552,6 +649,131 @@ export default function Workspace() {
     }
   };
 
+  const currentShareFlow = (): GeneratedFlow => {
+    let currentSample: Record<string, unknown> = {};
+    try { currentSample = asRecord(JSON.parse(inputText)); } catch { currentSample = {}; }
+    if (generatedFlow) return generatedFlow;
+    return {
+      mode: "workflow",
+      reply: "Workflow shared from Lenvik.",
+      intent,
+      title: draftAutomation.name.split(/\s+/).slice(0, 5).join(" ") || "Custom Workflow",
+      category: (["Finance", "Logistics", "Sales", "Support", "Operations"].includes(draftAutomation.department)
+        ? draftAutomation.department : "Operations") as GeneratedFlow["category"],
+      steps: {
+        trigger: promptPlan.trigger,
+        reader: aiEnabled ? "Read and normalize the incoming record with " + aiTask + "." : "Read and normalize the incoming record fields.",
+        checks: draftAutomation.rules.map(rule => rule.label).join("; "),
+        action: actionType === "none" ? "Save the verified result locally." : promptPlan.action
+      },
+      goodSample: Object.keys(currentSample).length ? currentSample : asRecord(JSON.parse(defaultInput(selectedBlueprint >= 0 ? selectedBlueprint : 1))),
+      badSample: { ...(Object.keys(currentSample).length ? currentSample : { id: "TEST-BAD-01", entity: "Test record", amount: 1 }), id: "TEST-BAD-01", amount: -1 }
+    };
+  };
+
+  const shareFlowLink = async () => {
+    try {
+      const flow = currentShareFlow();
+      const bytes = new TextEncoder().encode(JSON.stringify(flow));
+      const binary = Array.from(bytes, byte => String.fromCharCode(byte)).join("");
+      const encoded = window.btoa(binary);
+      const url = window.location.origin + "/app#flow=" + encodeURIComponent(encoded);
+      await navigator.clipboard.writeText(url);
+      setMessage("Share Flow Link copied. Anyone with the link can load this workflow.");
+    } catch (error) {
+      setMessage("Could not copy the flow link: " + (error instanceof Error ? error.message : String(error)));
+    }
+  };
+
+  const copyStandaloneScript = async () => {
+    try {
+      const flow = currentShareFlow();
+      const script = `const FLOW = ${JSON.stringify(flow, null, 2)};
+
+function checkRecord(record) {
+  const issues = [];
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return { ok: false, issues: ["A record object is required."] };
+  }
+  if (typeof record.id !== "string" || !record.id.trim()) issues.push("A stable record ID is required.");
+  if (typeof record.entity !== "string" || !record.entity.trim()) issues.push("An entity name is required.");
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value === "number" && /amount|total|subtotal|tax|weight|quantity|price/i.test(key) && (!Number.isFinite(value) || value < 0)) {
+      issues.push(key + " must be a finite, non-negative number.");
+    }
+  }
+  if (Array.isArray(record.lineItems)) {
+    const sum = record.lineItems.reduce((total, item) => {
+      if (typeof item === "number") return total + item;
+      if (item && typeof item === "object") return total + Number(item.quantity) * Number(item.unitPrice);
+      return Number.NaN;
+    }, 0);
+    if (!Number.isFinite(sum)) issues.push("Line item values must be valid numbers.");
+    if (typeof record.subtotal === "number" && Math.abs(sum - record.subtotal) > 0.01) issues.push("Line items do not match the subtotal.");
+    if (typeof record.total === "number" && typeof record.subtotal === "number" && typeof record.tax === "number" && Math.abs(record.subtotal + record.tax - record.total) > 0.01) {
+      issues.push("Subtotal plus tax does not match the total.");
+    }
+  }
+  if (typeof record.grossWeightKg === "number" && typeof record.netWeightKg === "number" && record.grossWeightKg < record.netWeightKg) {
+    issues.push("Gross weight cannot be below net weight.");
+  }
+  if (typeof record.currency === "string" && !/^[A-Z]{3}$/.test(record.currency)) issues.push("Currency must use a three-letter uppercase code.");
+  return { ok: issues.length === 0, issues };
+}
+
+function runWorkflow(record) {
+  const result = checkRecord(record);
+  return { workflow: FLOW.title, steps: FLOW.steps, result, record };
+}
+
+console.log(runWorkflow(FLOW.goodSample));
+// Replace FLOW.goodSample with your own record to test another input.
+`;
+      await navigator.clipboard.writeText(script);
+      setMessage("Standalone JavaScript script copied.");
+    } catch (error) {
+      setMessage("Could not copy the script: " + (error instanceof Error ? error.message : String(error)));
+    }
+  };
+
+  const testSampleRecord = (kind: "good" | "bad") => {
+    if (!generatedFlow) {
+      setMessage("Send a task to Lenvik Builder Chat to create task-specific sample records first.");
+      return;
+    }
+    const payload = kind === "good" ? generatedFlow.goodSample : generatedFlow.badSample;
+    const evaluation = evaluate(draftAutomation, payload, []);
+    setInputText(JSON.stringify(payload, null, 2));
+    setSampleTest({ kind, evaluation });
+    setMessage(kind === "good"
+      ? "Good record checked locally. No external action was sent."
+      : "Bad record checked locally. Review the failed checks below. No external action was sent.");
+  };
+
+  const saveWaitlistEmail = () => {
+    const email = waitlistEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setMessage("Enter a valid email address for the cloud waitlist.");
+      return;
+    }
+    window.localStorage.setItem("lenvik-cloud-waitlist-email", email);
+    setMessage("Email saved in this browser for the cloud early access list. No cloud run has been started.");
+    setCloudPopover(null);
+  };
+
+  const saveOwnApiKey = () => {
+    const key = userApiKeyDraft.trim();
+    if (!key) {
+      setMessage("Paste a Groq or Gemini key before saving.");
+      return;
+    }
+    window.localStorage.setItem("lenvik-user-api-key", key);
+    window.localStorage.setItem("lenvik-user-api-provider", userApiProvider);
+    window.localStorage.setItem("lenvik-user-api-model", userApiModel.trim() || (userApiProvider === "gemini" ? "gemini-2.5-flash" : "llama-3.3-70b-versatile"));
+    setKeyModalOpen(false);
+    setMessage("Your key is saved in this browser only. It is sent to the selected provider when you submit a build request.");
+  };
+
   const runTextInput = async () => {
     let payload: Record<string, unknown>;
     try {
@@ -575,6 +797,54 @@ export default function Workspace() {
         if (file.size > 30 * 1024 * 1024) throw new Error(file.name + " is larger than the 30 MB per-file limit.");
         rows.push(...await payloadsFromFile(file));
       }
+
+      if (rows.length) {
+        try {
+          const userApiKey = window.localStorage.getItem("lenvik-user-api-key") || "";
+          const userApiProvider = window.localStorage.getItem("lenvik-user-api-provider") === "gemini" ? "gemini" : "groq";
+          const userApiModel = window.localStorage.getItem("lenvik-user-api-model") || "";
+          const analysis = await fetch("/api/build-flow", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({
+              message: intent,
+              currentIntent: intent,
+              inputData: rows.slice(0, 20),
+              userApiKey,
+              userApiProvider,
+              userApiModel
+            })
+          });
+          const result = await analysis.json() as {
+            mode?: string;
+            reply?: string;
+            intent?: string;
+            title?: string;
+            category?: GeneratedFlow["category"];
+            steps?: GeneratedFlow["steps"];
+            goodSample?: Record<string, unknown>;
+            badSample?: Record<string, unknown>;
+          };
+          if (analysis.ok && result.mode === "workflow" && result.steps && result.goodSample && result.badSample) {
+            applyGeneratedFlow({
+              mode: "workflow",
+              reply: result.reply || "I mapped the uploaded records into four workflow steps.",
+              intent: result.intent || intent,
+              title: result.title || "Operations Data Check",
+              category: result.category || "Operations",
+              steps: result.steps,
+              goodSample: result.goodSample,
+              badSample: result.badSample
+            });
+          } else if (!analysis.ok) {
+            setMessage("Files were read locally. AI workflow analysis could not complete, so the current workflow was kept.");
+          }
+        } catch {
+          setMessage("Files were read locally. AI workflow analysis was unavailable, so the current workflow was kept.");
+        }
+      }
+
       for (const row of rows) await runAutomation(draftAutomation, row, "File: " + String(row.source || "input file"));
       setMessage("Processed " + rows.length + " row or document record(s). See Runs & Connections for receipts.");
     } catch (error) {
@@ -583,7 +853,6 @@ export default function Workspace() {
       setBusy(false);
     }
   };
-
   const toggleAutomation = async (automation: Automation, enabled: boolean) => {
     const updated = { ...automation, enabled };
     await putRecord("workers", updated);
@@ -825,11 +1094,11 @@ export default function Workspace() {
       <header className="workspace-topbar">
         <Link href="/" className="automation-brand">lenvik<span>.</span></Link>
         <div className="workspace-topbar-status"><span className="live-dot"/> Local workspace <span className="local-label">Runs saved on this device</span></div>
-        <div className="workspace-topbar-actions"><ThemeToggle/><Link href="/documents" className="workspace-docs-link">Document audit <ArrowRight size={14}/></Link></div>
+        <div className="workspace-topbar-actions"><button className="workspace-key-button" type="button" onClick={() => setKeyModalOpen(true)}>Use Your Own Free Key</button><ThemeToggle/><Link href="/documents" className="workspace-docs-link">Document audit <ArrowRight size={14}/></Link></div>
       </header>
 
       <section className="workspace-intro">
-        <div><div className="automation-eyebrow">PLAIN ENGLISH IN. VERIFIED ACTIONS OUT.</div><h1>Build an automation, not a node diagram.</h1><p>Compose a trigger, a verification brain, and an outbound action. Run the workflow in this browser and keep an auditable receipt.</p></div>
+        <div><div className="automation-eyebrow">PLAIN ENGLISH IN. VERIFIED ACTIONS OUT.</div><h1>Type what you want done. Lenvik builds it, checks the math, and runs it without messy charts.</h1><p>Describe the task, review its four steps, and test both clean and faulty records before any external action.</p></div>
         <div className="workspace-stats">
           <div><strong>{counts.active}</strong><span>Active</span></div>
           <div><strong>{counts.queued}</strong><span>Needs approval</span></div>
@@ -849,7 +1118,7 @@ export default function Workspace() {
 
       {tab === "build" && (
         <section className="workspace-content">
-          <div className="workspace-section-heading"><div><span>01 / COMPILE</span><h2>Describe what should happen.</h2><p>Choose a starting point or write the workflow in your own words. The compiler creates editable rules, not arbitrary executable code.</p></div><span className="local-pill"><LockKeyhole size={13}/> Local-first</span></div>
+          <div className="workspace-section-heading"><div><span>01 / COMPILE</span><h2>Describe what should happen.</h2><p>Choose a starting point or write the workflow in your own words. The compiler creates editable rules, not arbitrary executable code.</p></div><div className="workspace-toolbar-actions"><button type="button" className="automation-secondary compact" onClick={() => void shareFlowLink()}><Copy size={14}/> Share Flow Link</button><span className="local-pill"><LockKeyhole size={13}/> Local-first</span></div></div>
           <div className="blueprint-picks">
             {blueprints.map((item, index) => <button key={item.title} className={selectedBlueprint === index ? "picked" : ""} onClick={() => chooseBlueprint(index)}><b>0{index + 1}</b><span>{item.title}</span><ChevronRight size={15}/></button>)}
           </div>
@@ -861,6 +1130,7 @@ export default function Workspace() {
             messages={builderMessages}
             onMessagesChange={setBuilderMessages}
             onApplyIntent={applyLocalAiIntent}
+            onApplyFlow={applyGeneratedFlow}
             draftId={builderDraftId.current}
           />
           <div className="workspace-two-col">
@@ -879,56 +1149,100 @@ export default function Workspace() {
             </div>
 
             <div className="workspace-config-card">
-              <div className="config-card-title"><Bot size={17}/><div><strong>2. AI & Verification Brain</strong><span>What it reads, decides, and protects</span></div></div>
+              <div className="config-card-title"><Bot size={17}/><div><strong>2. Reader</strong><span>Read and normalize the incoming record</span></div></div>
               <div className="check-row"><label><input type="checkbox" checked={aiEnabled} onChange={event => setAiEnabled(event.target.checked)}/> Add an optional AI step</label><span>BYOK</span></div>
               {aiEnabled && <><label className="field-label" htmlFor="ai-task">AI task</label><select id="ai-task" value={aiTask} onChange={event => setAiTask(event.target.value as AiTask)}><option>Summarize</option><option>Classify</option><option>Draft Reply</option><option>Extract Custom JSON</option></select><label className="field-label" htmlFor="ai-provider">Model provider</label><select id="ai-provider" value={aiProvider} onChange={event => setAiProvider(event.target.value as ModelProvider)}>{providers.map(provider => <option key={provider} value={provider}>{provider[0].toUpperCase() + provider.slice(1)}</option>)}</select><p className="field-note">Add a provider key in Runs & Connections. Without a key, the workflow uses a deterministic offline summary. AI output never overrides rules.</p></>}
-              <div className="guardrail-list"><span><CheckCircle2 size={14}/> Required fields and type checks</span><span><CheckCircle2 size={14}/> Duplicate identifiers and SHA-256 receipts</span><span><CheckCircle2 size={14}/> Math, thresholds, and confidence-gated field mapping</span></div>
-              <div className="check-row single"><ShieldCheck size={14}/> Failed and uncertain checks are always held for human approval.</div>
+            </div>
+
+            <div className="workspace-config-card">
+              <div className="config-card-title"><ShieldCheck size={17}/><div><strong>3. Checks</strong><span>Catch mistakes before anything is sent</span></div></div>
+              <div className="guardrail-list">
+                <span><CheckCircle2 size={14}/> Required fields and valid data types</span>
+                <span><CheckCircle2 size={14}/> Duplicate identifiers and record consistency</span>
+                <span><CheckCircle2 size={14}/> Totals, thresholds, weights, and dates</span>
+              </div>
+              <div className="check-row single"><ShieldCheck size={14}/> Failed and uncertain checks stay paused for human approval.</div>
             </div>
 
             <div className="workspace-config-card workspace-action-card">
-              <div className="config-card-title"><ArrowRight size={17}/><div><strong>3. Real Outbound Action</strong><span>What happens after verification</span></div></div>
+              <div className="config-card-title"><ArrowRight size={17}/><div><strong>4. Action</strong><span>What happens after verification</span></div></div>
               <label className="field-label" htmlFor="action-type">Action type</label>
               <select id="action-type" value={actionType} onChange={event => setActionType(event.target.value as ActionType)}><option value="none">No external action yet</option><option value="slack">Send Slack incoming webhook</option><option value="discord">Send Discord webhook</option><option value="webhook">POST JSON to custom HTTPS endpoint / Sheets Apps Script</option></select>
               {actionType !== "none" && <><label className="field-label" htmlFor="action-url">Destination webhook URL</label><input id="action-url" type="url" value={actionUrl} onChange={event => setActionUrl(event.target.value)} placeholder="https://..." /><p className="field-note">Requests use the Lenvik HTTPS relay. It blocks private-network and local destinations. No action is sent for blocked or pending runs.</p></>}
               {actionType === "none" && <p className="field-note">The workflow still performs live local verification and saves a receipt. Connect an action to send a notification or data payload.</p>}
               <button type="button" className="text-button" onClick={() => setTab("runs")}>Open connector templates <ArrowRight size={13}/></button>
+              <button type="button" className="automation-secondary compact" onClick={() => setStepFourDrawerOpen(true)}>Open Step 4 drawer <ArrowRight size={13}/></button>
             </div>
           </div>
 
           <div className="workspace-run-card">
-            <div className="run-card-heading"><div><span>LIVE TEST RUNNER</span><h3>Try the pipeline with real input.</h3><p>Paste a JSON object, plain message, or upload one or more files below.</p></div><div className="run-card-badge"><Activity size={15}/> Browser execution</div></div>
+            <div className="run-card-heading"><div><span>LIVE TEST RUNNER</span><h3>Try the pipeline with real input.</h3><p>Paste a JSON object or upload files. Uploaded records are extracted here, then sent to your selected AI provider for workflow analysis.</p></div><div className="run-card-badge"><Activity size={15}/> Browser execution</div></div>
             <label className="field-label" htmlFor="payload-input">Test input</label>
             <textarea id="payload-input" className="payload-input" rows={7} value={inputText} onChange={event => setInputText(event.target.value)} spellCheck={false}/>
-            <div className="runner-actions"><button className="automation-secondary" onClick={runTextInput} disabled={busy || !intent.trim()}>{busy ? <Loader2 className="spin" size={15}/> : <Play size={15}/>} Run test</button><button className="automation-secondary" onClick={saveAutomation} disabled={!intent.trim()}><Plus size={15}/> Save automation</button><span>Rules are evaluated before any connected action.</span></div>
+            <div className="runner-actions">
+              <button className="automation-secondary" onClick={() => testSampleRecord("good")} disabled={!generatedFlow || busy}><CheckCircle2 size={15}/> Test Good Record</button>
+              <button className="automation-secondary" onClick={() => testSampleRecord("bad")} disabled={!generatedFlow || busy}><ShieldAlert size={15}/> Test Bad Record</button>
+              <button className="automation-secondary" onClick={runTextInput} disabled={busy || !intent.trim()}>{busy ? <Loader2 className="spin" size={15}/> : <Play size={15}/>} Run test</button>
+              <button className="automation-secondary" onClick={saveAutomation} disabled={!intent.trim()}><Plus size={15}/> Save automation</button>
+              <span>Sample tests run locally. External actions only run when you choose Run test.</span>
+            </div>
+            {sampleTest && <div className={"workspace-sample-result " + sampleTest.evaluation.status}>
+              <div><strong>{sampleTest.kind === "good" ? "Good record result" : "Bad record result"}</strong><span className={"run-status " + sampleTest.evaluation.status}>{sampleTest.evaluation.status}</span></div>
+              <p>{sampleTest.evaluation.checks.filter(check => !check.passed).map(check => check.detail).join(" ") || "All configured checks passed for this record."}</p>
+            </div>}
+            <div className="cloud-waitlist-row">
+              <label className="cloud-waitlist-toggle"><input type="checkbox" checked={cloudPopover === "morning"} onChange={() => setCloudPopover(cloudPopover === "morning" ? null : "morning")}/><span>Run every morning while laptop is off</span></label>
+              <label className="cloud-waitlist-toggle"><input type="checkbox" checked={cloudPopover === "inbox"} onChange={() => setCloudPopover(cloudPopover === "inbox" ? null : "inbox")}/><span>Watch inbox 24/7</span></label>
+              {cloudPopover && <div className="cloud-waitlist-popover">
+                <p>Browser runs are free forever. 24/7 cloud runs launch soon. Enter your email to get early access at $5/mo:</p>
+                <div><input type="email" value={waitlistEmail} onChange={event => setWaitlistEmail(event.target.value)} placeholder="you@example.com" aria-label="Email for cloud early access"/><button type="button" onClick={saveWaitlistEmail}>Get early access</button></div>
+                <small>Your email is saved only in this browser. Cloud runs are not live yet.</small>
+              </div>}
+            </div>
             <div className={"file-dropzone" + (dragging ? " dragging" : "")} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
               <input id="workflow-files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.json,.txt,.eml,.md" onChange={event => { if (event.target.files) void handleFiles(event.target.files); event.target.value = ""; }}/>
               <label htmlFor="workflow-files"><Upload size={19}/><strong>Drop files here or browse</strong><span>Files are processed in this browser, up to 30 MB each.</span></label>
             </div>
             <div className="pipeline-inline">
-              <div><span>01</span><strong>Trigger</strong><small>{promptPlan.trigger}</small></div>
+              <div><span>01</span><strong>Trigger</strong><small>{generatedFlow?.steps.trigger || promptPlan.trigger}</small></div>
               <ArrowRight size={16}/>
-              <div><span>02</span><strong>AI & rules</strong><small>{aiEnabled ? aiTask + " + " + draftAutomation.rules.map(rule => rule.label).join("; ") : draftAutomation.rules.map(rule => rule.label).join("; ")}</small></div>
+              <div><span>02</span><strong>Reader</strong><small>{generatedFlow?.steps.reader || (aiEnabled ? aiTask : "Read record fields")}</small></div>
               <ArrowRight size={16}/>
-              <div><span>03</span><strong>Action</strong><small>{actionType === "none" ? "No destination connected" : actionType + ": " + promptPlan.action}</small></div>
+              <div><span>03</span><strong>Checks</strong><small>{generatedFlow?.steps.checks || draftAutomation.rules.map(rule => rule.label).join("; ")}</small></div>
+              <ArrowRight size={16}/>
+              <div><span>04</span><strong>Action</strong><small>{generatedFlow?.steps.action || (actionType === "none" ? "No destination connected" : actionType + ": " + promptPlan.action)}</small></div>
             </div>
           </div>
 
+          {stepFourDrawerOpen && <div className="drawer-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setStepFourDrawerOpen(false); }}>
+            <aside className="step-four-drawer" role="dialog" aria-modal="true" aria-label="Step 4 action settings">
+              <div className="drawer-heading"><div><span>STEP 04 / ACTION</span><h3>Choose what happens next.</h3><p>Review the destination settings and export a runnable copy of this workflow.</p></div><button type="button" onClick={() => setStepFourDrawerOpen(false)} aria-label="Close Step 4 drawer"><X size={18}/></button></div>
+              <label className="field-label" htmlFor="drawer-action-type">Action type</label>
+              <select id="drawer-action-type" value={actionType} onChange={event => setActionType(event.target.value as ActionType)}>
+                <option value="none">No external action yet</option><option value="slack">Slack incoming webhook</option><option value="discord">Discord webhook</option><option value="webhook">Custom HTTPS endpoint</option>
+              </select>
+              {actionType !== "none" && <><label className="field-label" htmlFor="drawer-action-url">Destination URL</label><input id="drawer-action-url" type="url" value={actionUrl} onChange={event => setActionUrl(event.target.value)} placeholder="https://..."/></>}
+              <div className="drawer-export-card"><strong>Take this workflow with you</strong><p>Copies the four steps, sample records, and a small dependency-free JavaScript checker.</p><button type="button" className="automation-primary" onClick={() => void copyStandaloneScript()}><Copy size={15}/> Copy Standalone Script</button></div>
+            </aside>
+          </div>}
           {lastResult && <div className="workspace-result-card"><div className="result-card-top"><strong>Most recent run</strong><span className={"run-status " + lastResult.status}>{lastResult.status.replace("_", " ")}</span></div><p>{lastResult.summary}</p><div className="result-checks">{(lastResult.evaluation?.checks || []).map((check, index) => <span key={index} className={check.passed ? "passed" : "failed"}>{check.passed ? <Check size={13}/> : <X size={13}/>} {check.label}</span>)}</div><small>SHA-256 receipt: {lastResult.hash}</small></div>}
         </section>
       )}
 
       {tab === "automations" && (
         <section className="workspace-content">
-          <div className="workspace-section-heading"><div><span>02 / MANAGE</span><h2>My Automations</h2><p>These workflows and their connection settings are saved in this browser's IndexedDB.</p></div><button className="automation-primary compact" onClick={() => setTab("build")}><Plus size={15}/> New automation</button></div>
-          {automations.length === 0 ? <div className="empty-state"><GitBranch size={28}/><strong>No automations saved yet.</strong><p>Build and save your first three-stage pipeline.</p><button className="automation-primary compact" onClick={() => setTab("build")}>Build an automation <ArrowRight size={15}/></button></div> : <div className="automation-list">{automations.map(automation => (
+          <div className="workspace-section-heading"><div><span>02 / MANAGE</span><h2>My Automations &amp; History</h2><p>These workflows and their connection settings are saved in this browser's IndexedDB.</p></div><button className="automation-primary compact" onClick={() => setTab("build")}><Plus size={15}/> New automation</button></div>
+          {automations.length === 0 ? <div className="empty-state"><GitBranch size={28}/><strong>No automations saved yet.</strong><p>Build and save your first four-step workflow.</p><button className="automation-primary compact" onClick={() => setTab("build")}>Build an automation <ArrowRight size={15}/></button></div> : <div className="automation-list">{automations.map(automation => (
             <article className="automation-item" key={automation.id}>
-              <div className="automation-item-top"><div><span className="automation-item-dept">{automation.department}</span><h3>{automation.name}</h3><p>{automation.intent}</p></div><label className="switch"><input type="checkbox" checked={automation.enabled} onChange={event => void toggleAutomation(automation, event.target.checked)}/><span/></label></div>
-              <div className="automation-item-meta"><span><Webhook size={14}/> {automation.triggerMode}</span><span><Bot size={14}/> {automation.aiEnabled ? automation.aiProvider + " step" : "Rules only"}</span><span><ArrowRight size={14}/> {automation.actionType === "none" ? "No outbound action" : automation.actionType}</span></div>
+              <div className="automation-item-top"><div>
+                <div className="automation-item-title-row"><span className="automation-item-dept">{automation.department}</span><h3>{automation.name}</h3></div>
+                <p>{automation.intent}</p>
+              </div><label className="switch"><input type="checkbox" checked={automation.enabled} onChange={event => void toggleAutomation(automation, event.target.checked)}/><span/></label></div>
+              <div className="automation-item-meta"><span><Webhook size={14}/> {automation.triggerMode}</span><span><Bot size={14}/> {automation.aiEnabled ? automation.aiProvider + " step" : "Rules only"}</span><span><ArrowRight size={14}/> {automation.actionType === "none" ? "No outbound action" : automation.actionType}</span><span>{runs.filter(run => run.workerId === automation.id).length} runs</span></div>
               <div className="automation-webhook-line"><code>{webhookUrl(automation.id)}</code><button onClick={() => { void navigator.clipboard.writeText(webhookUrl(automation.id)); setMessage("Webhook intake URL copied."); }} title="Copy intake URL"><Copy size={14}/></button><button onClick={() => void testWebhook(automation)} disabled={webhookTestBusy} title="Test endpoint"><RefreshCw size={14}/></button></div>
               <p className="field-note">Inbound URL currently verifies signed events and returns an intake receipt. It does not invoke this local workflow.</p>
               {automation.triggerMode === "interval" && <div className="automation-schedule"><span><Clock3 size={14}/> Every {automation.intervalMinutes} minute(s), only while this workspace is open</span><label className="switch"><input type="checkbox" checked={automation.enabled} onChange={event => void toggleSchedule(automation, event.target.checked)}/><span/></label></div>}
-              <div className="automation-item-actions"><button onClick={() => editAutomation(automation)}>Edit pipeline <ArrowRight size={14}/></button><button onClick={() => simulate(automation)}>Run 100-record pre-flight <Activity size={14}/></button></div>
+              <div className="automation-item-actions"><button onClick={() => editAutomation(automation)}>Open flow <ArrowRight size={14}/></button><button onClick={() => simulate(automation)}>Run 100-record pre-flight <Activity size={14}/></button></div>
               {simResult && <div className="sim-result"><strong>Latest synthetic pre-flight</strong><span>{simResult.approved} approved</span><span>{simResult.review} review</span><span>{simResult.rejected} blocked</span></div>}
             </article>
           ))}</div>}
@@ -997,6 +1311,25 @@ export default function Workspace() {
         </section>
       )}
 
+      {keyModalOpen && <div className="drawer-overlay key-modal-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setKeyModalOpen(false); }}>
+        <section className="key-modal" role="dialog" aria-modal="true" aria-labelledby="key-modal-title">
+          <div className="drawer-heading"><div><span>OPTIONAL PROVIDER KEY</span><h3 id="key-modal-title">Use Your Own Free Key</h3><p>Use a Groq or Google Gemini key for workflow building. The key stays in this browser and is sent only with your build request.</p></div><button type="button" onClick={() => setKeyModalOpen(false)} aria-label="Close key settings"><X size={18}/></button></div>
+          <label className="field-label" htmlFor="own-api-provider">Provider</label>
+          <select id="own-api-provider" value={userApiProvider} onChange={event => {
+            const provider = event.target.value as "groq" | "gemini";
+            setUserApiProvider(provider);
+            setUserApiModel(provider === "gemini" ? "gemini-2.5-flash" : "llama-3.3-70b-versatile");
+          }}>
+            <option value="groq">Groq</option><option value="gemini">Google Gemini</option>
+          </select>
+          <label className="field-label" htmlFor="own-api-model">Model</label>
+          <input id="own-api-model" value={userApiModel} onChange={event => setUserApiModel(event.target.value)} placeholder="Model name"/>
+          <label className="field-label" htmlFor="own-api-key">API key</label>
+          <input id="own-api-key" type="password" autoComplete="off" value={userApiKeyDraft} onChange={event => setUserApiKeyDraft(event.target.value)} placeholder="Paste your provider key"/>
+          <div className="key-modal-actions"><button type="button" className="automation-secondary" onClick={() => setKeyModalOpen(false)}>Cancel</button><button type="button" className="automation-primary" onClick={saveOwnApiKey}>Save in this browser</button></div>
+          <p className="field-note">Browser local storage is not an encrypted password vault. Use this on a device you control.</p>
+        </section>
+      </div>}
       <footer className="workspace-footer"><span>Runs are local to this browser profile.</span><Link href="/documents">Open the separate document audit workspace <ArrowRight size={14}/></Link></footer>
     </main>
   );
