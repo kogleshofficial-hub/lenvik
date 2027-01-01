@@ -117,8 +117,7 @@ export default function LocalAIChat({ currentIntent, messages, onMessagesChange,
         "Never claim an automation ran, a message was sent, or an external app was connected. Never invent webhook URLs, API keys, business records, or test results.",
         "Do not output code, HTML, markdown fences, or extra JSON fields. Do not tell the workflow engine to execute arbitrary code.",
         "Current automation instruction: " + currentIntent,
-        "Recent conversation: " + JSON.stringify(history),
-        "Newest user message: " + userText
+        "Use the conversation messages that follow to understand the newest request. The latest user message is the instruction to apply."
       ].join("\n");
       const stream = await engine.chat.completions.create({
         messages: [{ role: "system", content: systemPrompt }, ...history],

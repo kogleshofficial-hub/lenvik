@@ -536,11 +536,7 @@ export default function Workspace() {
       setActionType("none");
       setActionUrl("");
     }
-    if (builderDraftId.current) {
-      void putRecord("builderDrafts", { id: builderDraftId.current, prompt: updatedIntent, createdAt: Date.now(), messages: builderMessages }).catch(error => {
-        setMessage("The workflow changed, but its browser draft could not be saved: " + (error instanceof Error ? error.message : String(error)));
-      });
-    }
+    // The chat component saves the updated prompt and full message history together.
   };
 
   const saveAutomation = async () => {
